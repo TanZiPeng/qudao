@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="qudao-token" content="{{TOKEN}}">
+<title>qudao 上游渠道测试台</title>
+<style>
+  :root{
+    --bg:#f4f6fb; --surface:#ffffff; --surface-2:#f8f9fd; --surface-3:#eef1f8;
+    --line:#e4e8f1; --line-strong:#d5dbe9; --text:#0f172a; --muted:#667085; --subtle:#98a2b3;
+    --primary:#4f46e5; --primary-2:#6366f1; --primary-soft:#eef2ff; --primary-ink:#3730a3;
+    --green:#059669; --green-soft:#ecfdf5; --amber:#d97706; --amber-soft:#fffbeb;
+    --red:#dc2626; --red-soft:#fef2f2; --purple:#7c3aed;
+    --radius:16px; --radius-sm:11px;
+    --shadow:0 1px 2px rgba(15,23,42,.04), 0 12px 32px rgba(15,23,42,.05);
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(900px 420px at 18% -8%,rgba(99,102,241,.10),transparent 60%),radial-gradient(700px 380px at 100% 0%,rgba(14,165,233,.06),transparent 60%)}
+  a{color:var(--primary);text-decoration:none}
+  a:hover{text-decoration:underline}
+  header{background:#0b1220;color:#fff;padding:0 24px;height:62px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:20;border-bottom:1px solid rgba(255,255,255,.06)}
+  .brand{display:flex;align-items:center;gap:11px;min-width:0}
+  .logo{width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);display:grid;place-items:center;font-weight:800;font-size:17px;letter-spacing:-1px;box-shadow:0 4px 14px rgba(99,102,241,.35)}
+  .brand h1{font-size:15.5px;margin:0;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .brand .sub{font-size:11px;color:#94a3b8;letter-spacing:.4px}
+  header .tag{font-size:11px;color:#c7d2fe;background:rgba(99,102,241,.16);border:1px solid rgba(129,140,248,.28);border-radius:999px;padding:3px 9px}
+  header .hint{margin-left:auto;font-size:12px;color:#94a3b8;display:flex;align-items:center;gap:8px;white-space:nowrap}
+  header .hint::before{content:"";width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 0 4px rgba(52,211,153,.12)}
+  main{display:grid;grid-template-columns:304px minmax(0,1fr);gap:20px;max-width:1560px;margin:22px auto;padding:0 22px 56px}
+  aside,.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  aside{padding:16px;height:calc(100vh - 108px);overflow:auto;position:sticky;top:84px}
+  .panel{padding:22px 24px;margin-bottom:20px}
+  .panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+  .panel-head h2{font-size:17px;margin:0 0 3px;letter-spacing:-.2px}
+  .panel-head p{margin:0;color:var(--muted);font-size:12px}
+  .panel-head .meta{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+  .panel-head .head-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+  h2{font-size:14px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+  h2 small{font-weight:400;color:var(--muted);font-size:11.5px}
+  h3{font-size:12px;color:var(--muted);font-weight:600;margin:0;letter-spacing:.2px}
+  .subhead{display:flex;align-items:center;gap:10px;margin:16px 0 8px;flex-wrap:wrap}
+  .subhead .sub{font-size:11.5px;color:var(--subtle)}
+  .subhead .grow{flex:1}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  label.field{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);min-width:0}
+  select,input[type=text],input[type=password],input[type=number],input:not([type]){border:1px solid var(--line-strong);border-radius:10px;padding:8px 11px;font:inherit;background:#fff;color:var(--text);min-height:38px;transition:border-color .15s,box-shadow .15s;width:100%}
+  select:focus,input:focus{outline:none;border-color:var(--primary-2);box-shadow:0 0 0 3px rgba(99,102,241,.14)}
+  input[type=number]{width:108px}
+  input::placeholder{color:var(--subtle)}
+  button{border:0;border-radius:10px;padding:0 16px;height:38px;font:inherit;font-weight:650;cursor:pointer;background:var(--primary);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .15s,transform .08s,box-shadow .15s;white-space:nowrap}
+  button:hover{background:#4338ca}
+  [hidden]{display:none !important}
+  button:active{transform:translateY(1px)}
+  button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  button.ghost{background:var(--primary-soft);color:var(--primary-ink)}
+  button.ghost:hover{background:#e0e7ff}
+  button.mini{height:28px;padding:0 10px;font-size:11.5px;font-weight:600;border-radius:8px}
+  button.lg{height:42px;padding:0 20px;font-size:14.5px;box-shadow:0 6px 16px rgba(79,70,229,.18)}
+  .tabs{display:inline-flex;gap:4px;padding:4px;background:var(--surface-3);border-radius:12px;margin-bottom:18px}
+  .tab{background:transparent;color:var(--muted);height:34px;padding:0 14px;border-radius:9px;font-size:13px;font-weight:600}
+  .tab:hover{background:rgba(255,255,255,.6)}
+  .tab.active{background:#fff;color:var(--primary-ink);box-shadow:0 1px 3px rgba(15,23,42,.10)}
+  .toolbar{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;padding:12px 14px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;margin-bottom:6px}
+  .toolbar .field{width:260px}
+  .toolbar .meta{font-size:12px;color:var(--muted);padding-bottom:10px}
+  .channels{display:grid;grid-template-columns:repeat(auto-fill,minmax(286px,1fr));gap:12px;margin:8px 0 4px}
+  .ch{border:1px solid var(--line);border-radius:13px;padding:13px 14px;background:#fff;transition:border-color .15s,box-shadow .15s,background .15s;min-width:0;display:block;cursor:pointer}
+  .ch:hover{border-color:#c7d2fe;box-shadow:0 4px 16px rgba(79,70,229,.07)}
+  .ch:has(input:checked){border-color:#c7d2fe;background:linear-gradient(180deg,#fbfcff,#f7f9ff)}
+  .ch.off{opacity:.58;background:#f7f8fb;cursor:not-allowed}
+  .ch.off:hover{border-color:var(--line);box-shadow:none}
+  .ch-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
+  .ch input[type=checkbox],.chip input[type=checkbox],.model input[type=checkbox],.amodel{accent-color:var(--primary);width:15px;height:15px;margin:2px 0 0;flex:none;cursor:pointer}
+  .ch-title{min-width:0;flex:1}
+  .ch-name{font-weight:680;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+  .ch-url{font-family:var(--mono);font-size:11px;color:var(--muted);margin:7px 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ch-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
+  .pill{display:inline-flex;align-items:center;border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:600;background:var(--surface-3);color:#475467;white-space:nowrap}
+  .pill.protocol{background:#eef2ff;color:#4338ca}
+  .pill.ok{background:var(--green-soft);color:#047857}
+  .pill.warn{background:var(--amber-soft);color:#92400e}
+  .pill.off{background:#f2f4f7;color:#667085}
+  .ch-models{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 2px}
+  .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line-strong);border-radius:999px;padding:5px 11px;font-size:12.5px;background:#fff;color:#344054;cursor:pointer;transition:all .13s;max-width:100%}
+  .chip:hover{border-color:#c7d2fe;background:#fbfcff}
+  .chip:has(input:checked){border-color:#c7d2fe;background:var(--primary-soft);color:var(--primary-ink);font-weight:600}
+  .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chip .vbadge{margin-left:1px}
+  .vbadge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:600;background:#eef2ff;color:#3730a3;white-space:nowrap}
+  .issues{margin-top:16px;display:grid;gap:7px}
+  .issue{font-size:12px;border-radius:10px;padding:8px 11px;border:1px solid transparent}
+  .issue.error{background:var(--red-soft);color:#991b1b;border-color:#fecaca}
+  .issue.warning{background:var(--amber-soft);color:#92400e;border-color:#fde68a}
+  details.warnbox{border:1px solid #fde68a;background:var(--amber-soft);border-radius:10px;padding:0 11px}
+  details.warnbox summary{cursor:pointer;color:#92400e;font-size:12px;padding:8px 0;font-weight:600}
+  details.warnbox .issue{background:transparent;border:0;padding:3px 0}
+  .alert{border-radius:12px;padding:11px 14px;font-size:12.5px;margin:10px 0;border:1px solid transparent;line-height:1.6}
+  .alert.ok{background:var(--green-soft);color:#065f46;border-color:#a7f3d0}
+  .alert.warn{background:var(--amber-soft);color:#92400e;border-color:#fde68a}
+  .alert.bad{background:var(--red-soft);color:#991b1b;border-color:#fecaca}
+  .alert.info{background:#eff6ff;color:#1e3a8a;border-color:#bfdbfe}
+  .alert b{font-weight:700}
+  .provider{font-size:11.5px;color:inherit;opacity:.82;margin-top:2px}
+  .badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 9px;font-size:11.5px;font-weight:650;white-space:nowrap}
+  .badge.running{background:#dbeafe;color:#1d4ed8}
+  .badge.running::before{content:"";width:6px;height:6px;border-radius:50%;background:#2563eb;margin-right:5px;animation:pulse 1.2s infinite}
+  .badge.done{background:var(--green-soft);color:#047857}
+  .badge.failed{background:var(--red-soft);color:#991b1b}
+  .badge.interrupted{background:#f2f4f7;color:#475467}
+  .badge.cancelled{background:#fef3c7;color:#92400e}
+  .progress{display:flex;align-items:center;gap:10px;margin:10px 0 2px;font-size:12px;color:var(--muted)}
+  .progress .bar{flex:1;height:8px;background:var(--surface-3);border-radius:999px;overflow:hidden;min-width:120px}
+  .progress .bar>i{display:block;height:100%;background:linear-gradient(90deg,#6366f1,#0ea5e9);border-radius:999px;transition:width .4s ease}
+  .riskbar{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .riskbar .t{display:inline-block;width:44px;height:6px;border-radius:999px;background:var(--surface-3);overflow:hidden}
+  .riskbar .t>i{display:block;height:100%;border-radius:999px}
+  .viewtabs{display:flex;align-items:center;gap:6px;margin:0 0 14px;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .vtab{background:transparent;color:var(--muted);height:34px;padding:0 16px;border-radius:10px;font-size:13.5px;font-weight:600}
+  .vtab:hover:not(:disabled){background:var(--surface-3);color:var(--ink)}
+  .vtab.active{background:var(--primary-soft);color:var(--primary-ink);box-shadow:0 1px 3px rgba(15,23,42,.08)}
+  .vtab:disabled{opacity:.4;cursor:not-allowed}
+  .vtip{font-size:12px;color:var(--subtle);padding-right:10px}
+  .subtabs{display:flex;align-items:center;gap:4px;margin:4px 0 14px;padding:4px;background:var(--surface-3);border-radius:11px}
+  .stab{background:transparent;color:var(--muted);height:32px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:600}
+  .stab:hover{background:rgba(255,255,255,.65)}
+  .stab.active{background:#fff;color:var(--primary-ink);box-shadow:0 1px 3px rgba(15,23,42,.1)}
+  .report-actions{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  #reportFrame{width:100%;height:min(78vh,900px);border:1px solid var(--line);border-radius:14px;background:#fff}
+  .modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:40;padding:24px}
+  .modal-box{background:var(--surface);border-radius:var(--radius);box-shadow:0 24px 64px rgba(15,23,42,.28);width:min(860px,100%);max-height:88vh;display:flex;flex-direction:column;padding:20px 22px}
+  .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:12px}
+  .modal-head h2{margin:0 0 3px;font-size:16px}
+  .modal-head .sub{margin:0;font-size:12px;color:var(--muted)}
+  #editorName{max-width:320px}
+  #editorText{flex:1;min-height:340px;margin-top:12px;border:1px solid var(--line-strong);border-radius:12px;padding:12px 14px;font:12.5px/1.65 var(--mono);background:#fbfcff;color:var(--text);resize:vertical;width:100%}
+  #editorText:focus{outline:none;border-color:var(--primary-2);box-shadow:0 0 0 3px rgba(99,102,241,.14)}
+  .modal .row button{height:36px}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .grade{display:inline-flex;align-items:center;justify-content:center;color:#fff;border-radius:7px;padding:1px 9px;font-weight:750;font-size:12px;min-width:26px}
+  table{border-collapse:separate;border-spacing:0;width:100%;margin:8px 0}
+  th,td{border-bottom:1px solid var(--line);padding:9px 10px;text-align:left;font-size:12.5px;vertical-align:middle}
+  th{color:var(--muted);font-weight:600;font-size:11.5px;background:var(--surface-2);letter-spacing:.2px;white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  tbody tr:hover td{background:#fbfcff}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .table-wrap{border:1px solid var(--line);border-radius:12px;overflow:auto;margin:10px 0}
+  .table-wrap table{margin:0}
+  .kv{display:flex;gap:8px 16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:2px 0 14px}
+  .kv span{display:inline-flex;align-items:center;gap:6px}
+  .history{display:flex;flex-direction:column;gap:8px}
+  .hitem{border:1px solid var(--line);border-radius:12px;padding:10px 11px;cursor:pointer;background:#fff;text-align:left;color:var(--text);font-weight:400;height:auto;display:block;transition:border-color .15s,background .15s,box-shadow .15s}
+  .hitem:hover{border-color:#c7d2fe;background:#fbfcff;box-shadow:0 4px 12px rgba(79,70,229,.06)}
+  .h-actions{display:flex;gap:6px;margin-top:8px}
+  .hitem .h-actions .hact{opacity:.75}
+  .hitem:hover .h-actions .hact{opacity:1}
+  .hact{font-size:11px;font-weight:600;color:var(--primary-ink);background:var(--primary-soft);border-radius:7px;padding:2px 9px;cursor:pointer;white-space:nowrap}
+  .hact:hover{background:#e0e7ff}
+  .hact.danger{color:#991b1b;background:var(--red-soft)}
+  .hact.danger:hover{background:#fee2e2}
+  .hitem.active{border-color:var(--primary-2);background:var(--primary-soft)}
+  .h-top{display:flex;align-items:center;gap:7px;justify-content:space-between}
+  .h-id{font-family:var(--mono);font-size:11px;font-weight:650;color:#344054;overflow:hidden;text-overflow:ellipsis}
+  .h-meta{font-size:10.5px;color:var(--muted);margin-top:5px;line-height:1.5;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .h-grades{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+  .h-grade{font-size:10px;border-radius:5px;padding:0 5px;color:#fff;font-weight:700}
+  .empty{color:var(--subtle);font-size:12px;padding:12px 4px}
+  pre{background:#0b1220;color:#d7e0f5;border-radius:12px;padding:14px;overflow:auto;max-height:380px;font:12px/1.6 var(--mono);white-space:pre-wrap}
+  details summary{cursor:pointer;color:var(--primary);font-size:12px;margin:8px 0}
+  .toast{position:fixed;right:22px;bottom:22px;background:#0b1220;color:#fff;padding:12px 16px;border-radius:12px;font-size:13px;opacity:0;transform:translateY(10px);transition:.2s;pointer-events:none;max-width:460px;box-shadow:0 10px 30px rgba(15,23,42,.25);z-index:50}
+  .toast.show{opacity:1;transform:none}
+  .spinner{width:13px;height:13px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;display:inline-block}
+  .ghost .spinner{border-color:rgba(67,56,202,.25);border-top-color:#4338ca}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .run-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .run-head h2{margin:0;font-size:17px;letter-spacing:-.2px}
+  .run-head .grow{flex:1}
+  .run-head .links{display:flex;gap:12px;font-size:12px;align-items:center}
+  .attempt{font-size:11px;color:var(--muted);word-break:break-all}
+  .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:12px 0}
+  .field.wide{grid-column:1/-1}
+  .adv{margin:12px 0;border:1px dashed var(--line-strong);border-radius:12px;padding:9px 13px;background:var(--surface-2)}
+  .adv summary{cursor:pointer;font-size:12px;color:var(--muted);margin:0;font-weight:600}
+  .adv[open]{padding-bottom:4px}
+  .muted{color:var(--muted)}
+  @media(max-width:1120px){main{display:flex;flex-direction:column;padding:0 16px 40px}section{order:1}aside{order:2;position:static;height:auto;max-height:none}.history{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}.channels{grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}}
+  @media(max-width:640px){header{padding:0 14px}header .hint{display:none}main{padding:0 10px 32px}.panel{padding:16px}.toolbar .field{width:100%}.channels{grid-template-columns:1fr}.tabs{width:100%}.tab{flex:1}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">q</span><div><h1>qudao</h1><div class="sub">上游渠道测试台</div></div></div>
+  <span class="tag">v{{VERSION}}</span>
+  <span class="hint">仅本机 · 无登录鉴权 · 测试会真实调用上游</span>
+</header>
+<main>
+  <aside>
+    <div class="panel-head" style="margin-bottom:12px"><div><h2>历史运行</h2><p>本机保存的测试记录</p></div><span class="meta" id="historyCount"></span></div>
+    <div id="history" class="history"><div class="empty">加载中…</div></div>
+  </aside>
+
+  <section>
+    <div class="viewtabs">
+      <button type="button" class="vtab active" data-view="start">新建测试</button>
+      <button type="button" class="vtab" data-view="run" id="vtabRun" disabled>运行结果</button>
+      <span class="grow"></span>
+      <span class="vtip" id="vtabTip">点左侧历史可切换查看</span>
+    </div>
+    <div class="panel" id="startPanel">
+      <div class="panel-head"><div><h2>运行测试</h2><p>选择配置或直连上游，勾选模型与探针后开始</p></div>
+        <div class="head-actions"><span class="meta">同一时间只运行一个任务</span><button type="button" class="ghost mini" id="startBtnTop">开始测试</button></div>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab active" data-mode="config">本地配置</button>
+        <button type="button" class="tab" data-mode="adhoc">直连上游（URL + Key）</button>
+      </div>
+
+      <div id="configMode">
+        <div class="toolbar">
+          <label class="field">配置文件
+            <select id="configSelect"></select>
+          </label>
+          <span id="configMeta" class="meta"></span>
+          <span class="grow"></span>
+          <button type="button" class="ghost mini" id="cfgNew" style="margin-bottom:10px">新建</button>
+          <button type="button" class="ghost mini" id="cfgEdit" style="margin-bottom:10px">编辑</button>
+        </div>
+        <div class="subhead"><h3>渠道</h3><span class="sub">勾选要测试的渠道</span><span class="grow"></span><span id="channelCount" class="sub"></span>
+          <button type="button" class="ghost mini" id="channelAll">全选</button>
+          <button type="button" class="ghost mini" id="channelNone">清空</button>
+        </div>
+        <div id="channels" class="channels"></div>
+        <div class="subhead"><h3>模型过滤</h3><span class="sub" id="modelCount">已选 0 / 0</span>
+          <span class="grow"></span>
+          <button type="button" class="ghost mini" id="modelAllCfg">全选</button>
+          <button type="button" class="ghost mini" id="modelNoneCfg">清空</button>
+        </div>
+        <div id="models" class="chips"></div>
+      </div>
+
+      <div id="adhocMode" hidden>
+        <div class="form-grid">
+          <label class="field wide">上游地址
+            <input id="adhocUrl" placeholder="https://api.openai.com/v1 或 https://你的中转/v1" autocomplete="off">
+          </label>
+          <label class="field">协议
+            <select id="adhocProtocol">
+              <option value="auto">自动检测</option>
+              <option value="openai_chat">OpenAI Chat Completions</option>
+              <option value="openai_responses">OpenAI Responses</option>
+              <option value="anthropic">Anthropic Messages</option>
+              <option value="gemini">Gemini generateContent</option>
+              <option value="azure_openai">Azure OpenAI</option>
+              <option value="bedrock">AWS Bedrock Converse</option>
+            </select>
+          </label>
+          <label class="field">API Key
+            <input id="adhocKey" type="password" placeholder="只保存在本机内存，不写盘" autocomplete="off">
+          </label>
+          <button type="button" class="ghost" id="fetchModels" style="align-self:end">获取模型列表</button>
+        </div>
+        <details class="adv">
+          <summary>高级选项（Azure / Bedrock / 额外请求头）</summary>
+          <div class="form-grid">
+            <label class="field">api_version / anthropic-version
+              <input id="adhocApiVersion" placeholder="2024-10-21 / 2023-06-01">
+            </label>
+            <label class="field">region
+              <input id="adhocRegion" placeholder="us-east-1">
+            </label>
+            <label class="field">Access Key（Bedrock SigV4）
+              <input id="adhocAccessKey" autocomplete="off">
+            </label>
+            <label class="field">Secret Key
+              <input id="adhocSecretKey" type="password" autocomplete="off">
+            </label>
+            <label class="field">额外请求头（JSON）
+              <input id="adhocHeaders" placeholder='{"x-relay-version":"2"}'>
+            </label>
+            <label class="field">代理
+              <input id="adhocProxy" placeholder="留空=系统代理，none=直连">
+            </label>
+            <label class="field">上下文 token（可选）
+              <input id="adhocContext" type="number" min="0" placeholder="0 = 不测长上下文">
+            </label>
+            <label class="chip" style="align-self:end"><input id="adhocVision" type="checkbox">模型支持图片</label>
+            <label class="chip" style="align-self:end"><input id="adhocReasoning" type="checkbox">思考模型</label>
+          </div>
+        </details>
+        <div id="connectionStatus"></div>
+        <div id="connectionMeta" class="kv"></div>
+        <div id="adhocAnalysis"></div>
+        <div class="subhead" style="margin-top:16px"><h3>模型</h3><span class="sub">从上游获取，默认全选</span><span class="grow"></span>
+          <button type="button" class="ghost mini" id="modelAll">全选</button>
+          <button type="button" class="ghost mini" id="modelNone">清空</button>
+        </div>
+        <div id="adhocModels" class="chips"><span class="empty">点击“获取模型列表”后显示</span></div>
+        <label class="field wide" style="margin-top:10px">手动补充模型（逗号分隔，模型列表获取失败时可用）
+          <input id="manualModels" placeholder="gpt-4o-mini, claude-sonnet-4-5">
+        </label>
+      </div>
+
+      <div class="subhead" style="margin-top:18px"><h3>探针</h3><span class="sub">已选 <b id="probeCount">0</b> 项</span><span class="grow"></span>
+        <button type="button" class="ghost mini" id="probeCommon">常用</button>
+        <button type="button" class="ghost mini" id="probeAll">全选</button>
+        <button type="button" class="ghost mini" id="probeNone">清空</button>
+      </div>
+      <div id="probes" class="chips"></div>
+      <div class="row" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <label class="field">同时测的目标数<input id="parallel" type="number" min="1" max="16" value="4"></label>
+        <label class="field">压测请求数<input id="requests" type="number" min="1" max="500" placeholder="配置默认"></label>
+        <label class="field">压测并发<input id="concurrency" type="number" min="1" max="100" placeholder="配置默认"></label>
+        <span class="grow" style="flex:1"></span>
+        <button id="startBtn" class="lg">开始测试</button>
+      </div>
+      <div id="runHint" class="muted" style="font-size:12px;margin-top:8px"></div>
+      <div id="issues" class="issues"></div>
+    </div>
+
+    <div id="runPanel" class="panel" hidden>
+      <div class="run-head">
+        <h2 id="runTitle">运行详情</h2>
+        <span id="runStatus"></span>
+        <span class="grow"></span>
+        <div class="links" id="reportLine"></div>
+        <button type="button" class="ghost mini" id="exportBtn" hidden>导出报告</button>
+        <button type="button" class="ghost mini" id="shareBtn" hidden>分享</button>
+        <button type="button" class="ghost mini" id="cancelBtn" hidden>取消</button>
+      </div>
+      <div id="runProgress" class="progress" hidden><span id="progressText">0%</span><div class="bar"><i id="progressFill" style="width:0%"></i></div></div>
+
+      <div class="subtabs">
+        <button type="button" class="stab active" data-stab="overview">概览与结果</button>
+        <button type="button" class="stab" data-stab="report">完整报告</button>
+        <button type="button" class="stab" data-stab="log">运行日志</button>
+        <span class="grow"></span>
+        <span class="sub" id="reportHint"></span>
+      </div>
+
+      <div id="stabOverview">
+        <div id="runKv" class="kv"></div>
+        <div id="runError" class="issues"></div>
+        <div id="runProvider"></div>
+        <div class="table-wrap" id="results"></div>
+      </div>
+
+      <div id="stabReport" hidden>
+        <div class="report-actions">
+          <span class="sub">报告已在当前页面内嵌显示，无需跳转</span>
+          <span class="grow"></span>
+          <button type="button" class="ghost mini" id="reportReload">刷新</button>
+          <button type="button" class="ghost mini" id="reportNewTab">在新标签打开</button>
+        </div>
+        <iframe id="reportFrame" title="完整报告" sandbox="allow-same-origin"></iframe>
+      </div>
+
+      <div id="stabLog" hidden>
+        <pre id="log">（暂无日志）</pre>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+
+<div id="editor" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <div><h2 id="editorTitle">编辑配置</h2><p id="editorSub" class="sub">保存前会自动校验 JSON 与配置结构</p></div>
+      <button type="button" class="ghost mini" id="editorClose">关闭</button>
+    </div>
+    <label class="field" id="editorNameField">文件名
+      <input id="editorName" placeholder="my-relay.json" autocomplete="off">
+    </label>
+    <textarea id="editorText" spellcheck="false" placeholder="{}"></textarea>
+    <div id="editorMsg" class="issues"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px">
+      <button type="button" class="ghost" id="editorTemplate">填入模板</button>
+      <button type="button" class="ghost" id="editorDelete">删除此配置</button>
+      <button type="button" id="editorSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

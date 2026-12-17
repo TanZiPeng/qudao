@@ -1,0 +1,26 @@
+{
+  "_说明": "配合 tools/mock_upstream.py 的本地演示，不需要任何真实密钥。",
+  "timeout": 30,
+  "max_tokens": 1024,
+  "probes": {"load": {"requests": 20, "concurrency": 5}, "cache": {"gap_s": 0.2}, "longctx": {"context_tokens": 4000}},
+  "channels": [
+    {"name": "mock-good", "protocol": "openai_chat", "base_url": "http://127.0.0.1:18080/good",
+     "api_key": "mock-key",
+     "models": [{"name": "mock-model", "vendor": "openai", "vision": true, "reasoning": true, "context_tokens": 4000}]},
+    {"name": "mock-bad", "protocol": "openai_chat", "base_url": "http://127.0.0.1:18080/bad",
+     "api_key": "mock-key",
+     "models": [{"name": "mock-model", "vendor": "openai", "vision": true, "reasoning": true, "context_tokens": 4000,
+                 "baseline": "mock-good / mock-model"}]},
+    {"name": "mock-good-responses", "protocol": "openai_responses", "base_url": "http://127.0.0.1:18080/good",
+     "api_key": "mock-key",
+     "models": [{"name": "mock-model", "vendor": "openai", "vision": true, "reasoning": true, "context_tokens": 4000}]},
+    {"name": "mock-bad-responses", "protocol": "openai_responses", "base_url": "http://127.0.0.1:18080/bad",
+     "api_key": "mock-key",
+     "models": [{"name": "mock-model", "vendor": "openai", "vision": true, "reasoning": true, "context_tokens": 4000,
+                 "baseline": "mock-good-responses / mock-model"}]},
+    {"name": "mock-mixed", "protocol": "openai_chat", "base_url": "http://127.0.0.1:18080/mix",
+     "api_key": "mock-key", "_说明": "模拟混合资源：约 60% Azure + 40% OpenAI 官方",
+     "models": [{"name": "mock-model", "vendor": "openai", "vision": true, "reasoning": true, "context_tokens": 4000,
+                 "expect_upstream": "openai"}]}
+  ]
+}

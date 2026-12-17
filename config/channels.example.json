@@ -1,0 +1,130 @@
+{
+  "_说明": "复制为 channels.json 后修改。密钥可以只写环境变量名（*_env），也可以直接写 api_key（仅本机保存，不会进报告/日志）。渠道可选字段：headers(额外请求头，不要放密钥)、proxy、path、max_tokens_field、api_version、region、auth、enabled、timeout、skip_probes。模型可选字段：vision(支持图片)、reasoning(思考模型)、context_tokens(真实上下文窗口，启用长上下文检查，费用较高)、baseline、vendor、thresholds、skip_probes、max_tokens、timeout、extra_body。",
+  "timeout": 120,
+  "max_tokens": 1024,
+  "stop_on_basic_fail": true,
+  "thresholds": {"ttft_good": 2, "ttft_bad": 10, "tps_good": 40, "tps_bad": 8},
+  "weights": {"availability": 25, "params": 20, "tools": 15, "protocol": 15, "latency": 15, "billing": 5, "identity": 5},
+  "probes": {
+    "params": {"max_tokens_limit": 24, "temperature": true},
+    "billing": {"pad_tokens": 1000},
+    "reasoning": {"budget_tokens": 1024, "effort": "low"},
+    "cache": {"prefix_tokens": 6000, "repeats": 3, "gap_s": 3},
+    "load": {"requests": 20, "concurrency": 5},
+    "stream": {"fake_span_s": 0.3}
+  },
+  "channels": [
+    {
+      "name": "openai-official",
+      "protocol": "openai_chat",
+      "base_url": "https://api.openai.com",
+      "api_key_env": "OPENAI_API_KEY",
+      "max_tokens_field": "max_completion_tokens",
+      "models": [
+        {"name": "gpt-6.2-astra", "vision": true, "reasoning": true, "context_tokens": 32000}
+      ]
+    },
+    {
+      "name": "openai-official-responses",
+      "protocol": "openai_responses",
+      "base_url": "https://api.openai.com",
+      "api_key_env": "OPENAI_API_KEY",
+      "models": [
+        {"name": "gpt-6.2-astra", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "baseline": "openai-official / gpt-6.2-astra"}
+      ]
+    },
+    {
+      "name": "relay-a",
+      "protocol": "openai_chat",
+      "base_url": "https://relay-a.example.com",
+      "api_key_env": "RELAY_A_KEY",
+      "models": [
+        {"name": "gpt-6.2-astra", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "baseline": "openai-official / gpt-6.2-astra"},
+        {"name": "gemini-4-argon", "vendor": "google", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "thresholds": {"ttft_good": 6, "ttft_bad": 30}},
+        {"name": "claude-sonnet-5-5", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "baseline": "anthropic-official / claude-sonnet-5-5"}
+      ]
+    },
+    {
+      "name": "relay-a-claude",
+      "protocol": "anthropic",
+      "base_url": "https://relay-a.example.com",
+      "api_key_env": "RELAY_A_KEY",
+      "models": [
+        {"name": "claude-sonnet-5-5", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "baseline": "anthropic-official / claude-sonnet-5-5"}
+      ]
+    },
+    {
+      "name": "relay-a-gemini",
+      "protocol": "gemini",
+      "base_url": "https://relay-a.example.com",
+      "api_key_env": "RELAY_A_KEY",
+      "models": [
+        {"name": "gemini-4-argon", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "thresholds": {"ttft_good": 6, "ttft_bad": 30}}
+      ]
+    },
+    {
+      "name": "relay-a-responses",
+      "protocol": "openai_responses",
+      "base_url": "https://relay-a.example.com",
+      "api_key_env": "RELAY_A_KEY",
+      "models": [
+        {"name": "gpt-6.2-astra", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "baseline": "openai-official / gpt-6.2-astra"}
+      ]
+    },
+    {
+      "name": "anthropic-official",
+      "protocol": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "models": [
+        {"name": "claude-sonnet-5-5", "vision": true, "reasoning": true, "context_tokens": 32000}
+      ]
+    },
+    {
+      "name": "gemini-official",
+      "protocol": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com",
+      "api_key_env": "GEMINI_API_KEY",
+      "models": [
+        {"name": "gemini-4-argon", "vision": true, "reasoning": true, "context_tokens": 32000,
+         "thresholds": {"ttft_good": 6, "ttft_bad": 30}}
+      ]
+    },
+    {
+      "name": "azure-eastus",
+      "protocol": "azure_openai",
+      "base_url": "https://YOUR-RESOURCE.openai.azure.com",
+      "api_key_env": "AZURE_OPENAI_KEY",
+      "api_version": "2024-10-21",
+      "models": [{"name": "YOUR-DEPLOYMENT-NAME", "vendor": "openai", "vision": true, "reasoning": true}]
+    },
+    {
+      "name": "bedrock-use1-apikey",
+      "protocol": "bedrock",
+      "region": "us-east-1",
+      "auth": "bearer",
+      "api_key_env": "AWS_BEARER_TOKEN_BEDROCK",
+      "models": [
+        {"name": "us.anthropic.claude-sonnet-5-5-v1:0", "vision": true, "context_tokens": 32000}
+      ]
+    },
+    {
+      "name": "bedrock-use1-sigv4",
+      "enabled": false,
+      "protocol": "bedrock",
+      "region": "us-east-1",
+      "auth": "sigv4",
+      "access_key_env": "AWS_ACCESS_KEY_ID",
+      "secret_key_env": "AWS_SECRET_ACCESS_KEY",
+      "session_token_env": "AWS_SESSION_TOKEN",
+      "models": ["us.anthropic.claude-sonnet-5-5-v1:0"]
+    }
+  ]
+}
