@@ -29,7 +29,10 @@ class Gemini(Adapter):
 
     def auth(self) -> dict:
         if self.ch.get("auth_bearer"):
-            return {"Authorization": f"Bearer {self.secret()}"}
+            headers = {"Authorization": f"Bearer {self.secret()}"}
+            if self.ch.get("both_auth"):
+                headers["x-goog-api-key"] = self.secret()
+            return headers
         return {"x-goog-api-key": self.secret()}
 
     @staticmethod

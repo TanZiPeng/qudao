@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% if public %}质检报告{% else %}质检详情{% endif %} #{{ run.id }} · {{ run.channel_name or run.host }}</title>
+  <link rel="stylesheet" href="/detail.css">
+  <script src="/detail.js" defer></script>
+</head>
+<body>
+{% set status_labels = {'queued':'排队中','running':'检测中','failed':'未达标','pending':'待审核','approved':'已通过','rejected':'已驳回'} %}
+{% set model_labels = {'passed':'达标','failed':'未达标','running':'检测中','waiting':'待测','skipped':'未完成'} %}
+{% set conclusion = status_labels[run.status] %}
+{% set busy = run.status in ('queued','running') %}
+{% set results = (run.result.models if run.result and run.result.models else []) %}
+<header class="topbar">
+  {% if public %}<span class="back">渠道测试平台</span>{% else %}<a class="back" href="/">← 返回渠道测试</a>{% endif %}
+  <div class="top-title">{% if public %}质检报告{% else %}质检详情{% endif %} <span>#{{ run.id }}</span></div>
+  {% if not public %}
+  <div class="top-actions">
+    {% if run.result and not busy %}
+    <a class="btn" href="/api/export/{{ run.id }}" download>导出 HTML</a>
+    <button type="button" class="btn" data-action="share">分享报告</button>
+    {% if run.shared %}<button type="button" class="btn" data-action="revoke">撤销分享</button>{% endif %}
+    {% endif %}
+    {% if not busy %}
+    <button type="button" class="btn danger" data-action="delete">删除记录</button>
+    {% endif %}
+  </div>
+  {% endif %}
+</header>
+
+<main class="page" data-run-id="{{ run.id }}" data-status="{{ run.status }}" data-models="{{ results|length }}" data-public="{{ '1' if public else '0' }}">
+  <section class="card hero">
+    <div class="hero-top">
+      <div>
+        <div class="eyebrow">{{ channel.family }} · {{ channel.name }}</div>
+        <h1>{{ run.channel_name or '未命名渠道' }}</h1>
+        <p class="hero-meta">{{ run.host }} · {{ protocol_name }} · {{ run.connection_mode or '兼容网关' }}</p>
+      </div>
+      <div class="status-box">
+        <span class="pill status-{{ run.status }}">{{ conclusion }}</span>
+        {% if busy %}<span class="live-dot">实时更新中</span>{% endif %}
+      </div>
+    </div>
+    <div class="stats">
+      <div><small>检测结论</small><strong class="{{ 'green' if run.result and run.result.passed else 'red' if run.status == 'failed' else '' }}">{{ conclusion }}</strong></div>
+      <div><small>达标模型</small><strong>{{ passed }} / {{ models|length }}</strong></div>
+      <div><small>最低成功率</small><strong>{{ run.result.success ~ '%' if run.result else '—' }}</strong></div>
+      <div><small>最高 P95 耗时</small><strong>{{ (run.result.p95_ms ~ ' ms') if run.result else '—' }}</strong></div>
+      <div><small>需复核项</small><strong class="{{ 'amber' if warnings else '' }}">{{ warnings }}</strong></div>
+    </div>
+    <div class="meta-grid">
+      <span>模型：{{ models|length }} 个</span>
+      <span>提交时间：<time data-utc="{{ run.created }}">{{ run.created[:19]|replace('T',' ') }} UTC</time></span>
+      {% if not public %}<span>提交人：{{ run.username }}</span>{% endif %}
+      <span>连接方式：{{ run.connection_mode or '兼容网关' }}</span>
+    </div>
+    <div class="policy">
+      <b>验收标准</b>
+      基础 {{ run.policy.samples }} 次 · 成功率 ≥ {{ run.policy.min_success }}% · 全程 P95 ≤ {{ run.policy.max_p95_ms }} ms
+      {% if run.policy.require_stream %} · 流式 {{ run.policy.stream_samples }} 次 · TTFT P10 / 均值 / P95 ≤ {{ run.policy.max_ttft_p10_ms }} / {{ run.policy.max_ttft_avg_ms }} / {{ run.policy.max_ttft_p95_ms }} ms · 速度 P10 ≥ {{ run.policy.min_tps }} tok/s{% endif %}
+      {% if run.policy.require_multiturn %} · 多轮对话{% endif %}
+      {% if run.policy.require_tools %} · 工具参数{% endif %}
+      {% if run.policy.require_limit %} · 输出上限{% endif %}
+      {% if run.policy.require_profile %} · 模型专用探针{% endif %}
+      {% if run.policy.require_signature %} · Claude 签名标签{% endif %}
+      {% if run.policy.require_params %} · 参数校验{% endif %}
+      {% if run.policy.require_cutoff %} · 知识截止{% endif %}
+      {% if run.policy.require_identity %} · 身份询问{% endif %}
+    </div>
+    {% if run.note and not public %}<div class="note"><b>备注：</b>{{ run.note }}</div>{% endif %}
+    {% if busy %}
+    <div class="live-box" id="live-progress">
+      <div class="progress"><i></i></div>
+      <div>
+        <b>{{ run.progress or ('排队等待中' if run.status == 'queued' else '准备开始检测') }}</b>
+        <small>已测 {{ results|length }} / {{ models|length }} 个模型，页面会自动刷新进度</small>
+      </div>
+    </div>
+    {% endif %}
+    {% if not public %}
+    <div class="share-box" id="share-box" hidden>
+      <label>公开报告链接（7 天有效，含检测项与原始请求/响应，仅显示一次）
+        <input id="share-url" readonly>
+      </label>
+      <button type="button" class="btn" data-action="copy">复制链接</button>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if admin and run.status == 'pending' %}
+  <form id="review" class="card review-card">
+    <h3>人工审核</h3>
+    <label>审核意见<textarea name="note" maxlength="500" placeholder="可选，仅平台内展示"></textarea></label>
+    <div class="form-actions">
+      <button class="btn primary" value="approved">审核通过</button>
+      <button class="btn danger-outline" value="rejected">驳回</button>
+    </div>
+  </form>
+  {% endif %}
+
+  <div class="workspace">
+    <aside class="card sidebar">
+      <div class="side-title"><h2>测试模型</h2><span class="count">{{ models|length }}</span></div>
+      <div class="model-tabs" role="tablist">
+        {% for item in models %}
+        <button type="button" class="model-tab {{ 'active' if loop.first else '' }}" data-model-tab="{{ item.index }}" role="tab">
+          <span class="dot state-{{ item.state }}"></span>
+          <span class="model-tab-body">
+            <b>{{ item.model }}{% if item.mapping %} <span class="model-map">⇄ {{ item.mapping }}</span>{% endif %}</b>
+            <small>
+              <span class="state-text state-{{ item.state }}">{{ model_labels[item.state] }}</span>
+              {% if item.result %} · {{ item.result.success }}% · {{ item.result.p95_ms }} ms{% endif %}
+              {% if item.warnings %} · 复核 {{ item.warnings }}{% endif %}
+            </small>
+          </span>
+        </button>
+        {% endfor %}
+      </div>
+    </aside>
+
+    <div class="model-content">
+      {% for item in models %}
+      <section class="model-panel {{ 'active' if loop.first else '' }}" id="model-{{ item.index }}" data-model-panel="{{ item.index }}">
+        <div class="card model-head">
+          <div>
+            <h2>{{ item.model }}{% if item.mapping %} <span class="model-map">→ 上游模型 {{ item.mapping }}</span>{% endif %}</h2>
+            {% if item.result %}<p class="muted">{{ item.result.profile }}</p>{% endif %}
+          </div>
+          <div class="head-badges">
+            <span class="pill state-pill state-{{ item.state }}">{{ model_labels[item.state] }}</span>
+            {% if item.warnings %}<span class="pill warn-pill">需复核 {{ item.warnings }} 项</span>{% endif %}
+          </div>
+        </div>
+
+        {% if item.result %}
+        <div class="card metrics-card">
+          <div class="metric-grid">
+            <div><small>基础成功率</small><strong class="{{ 'green' if item.result.success >= run.policy.min_success else 'red' }}">{{ item.result.success }}%</strong></div>
+            <div><small>最高 P95</small><strong class="{{ 'green' if item.result.p95_ms <= run.policy.max_p95_ms else 'red' }}">{{ item.result.p95_ms }} ms</strong></div>
+            {% if item.result.metrics %}
+            {% set metrics = item.result.metrics %}
+            <div><small>流式成功率</small><strong class="{{ 'green' if metrics.stream_success >= run.policy.min_success else 'red' }}">{{ metrics.stream_success }}%</strong></div>
+            <div><small>TTFT P10 / 均值 / P95</small><strong>{% if metrics.ttft_p10_ms is not none %}{{ '%.0f'|format(metrics.ttft_p10_ms) }}{% else %}—{% endif %} / {% if metrics.ttft_avg_ms is not none %}{{ '%.0f'|format(metrics.ttft_avg_ms) }}{% else %}—{% endif %} / {% if metrics.ttft_p95_ms is not none %}{{ '%.0f'|format(metrics.ttft_p95_ms) }}{% else %}—{% endif %} ms</strong></div>
+            <div><small>输出速度 P10 / 平均</small><strong>{% if metrics.tps_p10 is not none %}{{ '%.1f'|format(metrics.tps_p10) }}{% else %}—{% endif %} / {% if metrics.tps_avg is not none %}{{ '%.1f'|format(metrics.tps_avg) }}{% else %}—{% endif %} tok/s</strong></div>
+            <div><small>可计量样本</small><strong>{{ metrics.measured }} / {{ metrics.requested }}</strong></div>
+            {% endif %}
+          </div>
+          {% if item.result.metrics and item.result.metrics.samples %}
+          <details class="samples">
+            <summary>逐次流式采样 · 首 token {{ item.result.metrics.measured }}/{{ item.result.metrics.requested }} · 速度 {{ item.result.metrics.throughput_samples }}/{{ item.result.metrics.requested }}</summary>
+            {% for sample in item.result.metrics.samples %}
+            <div class="sample-row">#{{ loop.index }}　{% if sample.error %}<span class="red">{{ sample.error }}</span>{% else %}{% if sample.ttft_ms is not none %}{{ '%.0f'|format(sample.ttft_ms) }} ms{% else %}—{% endif %} · {{ sample.chunks }} 块 · {{ sample.tokens if sample.tokens is not none else '—' }} token · {% if sample.tps is not none %}{{ '%.2f'|format(sample.tps) }} tok/s{% else %}不可计速{% endif %}{% endif %}</div>
+            {% endfor %}
+          </details>
+          {% endif %}
+        </div>
+
+        <div class="card raw-card">
+          <div class="section-head">
+            <div>
+              <h3>原始请求与响应</h3>
+              <p class="section-note">共 {{ item.requests|length }} 次请求，密钥等敏感字段已隐藏</p>
+            </div>
+            {% if item.requests %}
+            <div class="raw-tools">
+              <button type="button" class="mini-btn" data-exchange="open">全部展开</button>
+              <button type="button" class="mini-btn" data-exchange="close">全部收起</button>
+            </div>
+            {% endif %}
+          </div>
+          {% if item.requests %}
+          <div class="exchange-list">
+            {% for req in item.requests %}
+            <details class="exchange {{ 'is-fail' if req.outcome and req.outcome != '成功' else '' }}" {{ 'open' if loop.first or (req.outcome and req.outcome != '成功') else '' }}>
+              <summary>
+                <span class="ex-index">{{ loop.index }}</span>
+                <span class="ex-stage">{{ req.stage }}</span>
+                <span class="ex-outcome {{ 'pass' if req.outcome == '成功' else 'fail' if req.outcome else '' }}">{{ req.outcome or '已发送' }}</span>
+                <span class="ex-meta">{% if req.status %}HTTP {{ req.status }}{% endif %}{% if req.duration_ms %} · {{ '%.0f'|format(req.duration_ms) }} ms{% endif %}</span>
+              </summary>
+              <div class="exchange-grid">
+                <div class="pane">
+                  <h4>原始请求</h4>
+                  <div class="endpoint"><span class="method">{{ req.method }}</span> {{ req.url }}</div>
+                  <div class="code-block">
+                    <div class="code-head"><h5>Headers</h5><button type="button" class="copy-btn" data-copy>复制</button></div>
+                    <pre>{{ req.request_headers|default({}, true)|tojson(indent=2) }}</pre>
+                  </div>
+                  <div class="code-block">
+                    <div class="code-head"><h5>Body</h5><button type="button" class="copy-btn" data-copy>复制</button></div>
+                    <pre class="json-body">{{ req.request_body|default("") }}</pre>
+                  </div>
+                </div>
+                <div class="pane">
+                  <h4>响应内容</h4>
+                  <div class="endpoint">{% if req.status %}HTTP {{ req.status }}{% else %}无状态码{% endif %}{% if req.duration_ms %} · {{ '%.0f'|format(req.duration_ms) }} ms{% endif %}{% if req.error %} · {{ req.error }}{% endif %}</div>
+                  {% if req.reply %}
+                  <div class="reply-box" data-reply-box>
+                    <div class="reply-head">模型回复 <span>已在下方响应正文中高亮</span></div>
+                    <p class="reply-text">{{ req.reply }}</p>
+                  </div>
+                  {% endif %}
+                  <div class="code-block">
+                    <div class="code-head"><h5>Headers</h5><button type="button" class="copy-btn" data-copy>复制</button></div>
+                    <pre>{{ req.response_headers|default({}, true)|tojson(indent=2) }}</pre>
+                  </div>
+                  <div class="code-block">
+                    <div class="code-head"><h5>Body</h5><button type="button" class="copy-btn" data-copy>复制</button></div>
+                    <pre class="json-body response-body">{{ req.response_body|default('') or '（无响应正文）' }}</pre>
+                  </div>
+                </div>
+              </div>
+            </details>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="empty-note">历史记录未保存原始请求与响应；重新检测后可在这里查看请求头、请求体和完整响应内容。</p>
+          {% endif %}
+        </div>
+
+        <div class="card checks-card">
+          <div class="section-head">
+            <h3>检测项</h3>
+            <span class="summary-chips">
+              <span class="chip green">通过 {{ item.checks_passed }}</span>
+              <span class="chip red">未通过 {{ item.checks_failed }}</span>
+              {% if item.checks_skipped %}<span class="chip muted-chip">未执行 {{ item.checks_skipped }}</span>{% endif %}
+              {% if item.warnings %}<span class="chip amber">需复核 {{ item.warnings }}</span>{% endif %}
+            </span>
+          </div>
+          <div class="checks-table">
+            <div class="checks-head"><span></span><span>检测项</span><span>说明</span><span>结果</span></div>
+            {% for check in item.result.checks %}
+            {% set cls = 'skip' if check.skipped else ('warn' if check.warning else ('pass' if check.ok else 'fail')) %}
+            <div class="check-row {{ cls }}">
+              <span class="check-dot" aria-hidden="true"></span>
+              <span class="check-name">{{ check.name }}</span>
+              <span class="check-detail">{{ check.detail }}</span>
+              <span class="check-status">{{ '未执行' if check.skipped else ('需复核' if check.warning else ('通过' if check.ok else '未通过')) }}</span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% else %}
+        <div class="card empty-state">
+          {% if item.state == 'running' %}<div class="spinner"></div><b>正在检测此模型…</b><p>页面会自动刷新进度。</p>
+          {% elif item.state == 'waiting' %}<b>等待前序模型完成</b><p>该模型尚未开始检测。</p>
+          {% else %}<b>此模型未完成检测</b>{% if not public %}<p>可返回渠道测试页重新检测。</p>{% endif %}{% endif %}
+        </div>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+  <footer class="footer">该报告仅反映本次采样，不证明上游订阅类型、授权归属或长期可用性。密钥已在原始请求与响应中隐藏。</footer>
+</main>
+</body>
+</html>

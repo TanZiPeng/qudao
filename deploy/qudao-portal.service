@@ -1,0 +1,27 @@
+[Unit]
+Description=Qudao inspection portal
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=qudao-portal
+StateDirectoryMode=0700
+WorkingDirectory=/opt/qudao-portal
+LoadCredential=key.pem:/etc/qudao-portal/key.pem
+LoadCredential=cert.pem:/etc/qudao-portal/cert.pem
+ExecStart=/opt/qudao-portal/venv/bin/gunicorn --no-control-socket --workers 1 --threads 8 --bind 0.0.0.0:9443 --certfile %d/cert.pem --keyfile %d/key.pem qudao.portal:create_app()
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+MemoryMax=768M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -16,10 +16,10 @@ import re
 # 模型家族 -> 不支持的参数集合。
 # 匹配方式：正则会在"去掉厂商前缀后的模型名"上做 search。
 NO_TEMPERATURE = (
-    # Claude 5 代及以后：opus-5 / sonnet-5 / sonnet-5-5 …
-    # 注意不能匹配 opus-4-5（4 代仍支持），所以要求 5 出现在型号末尾段或作为主版本
-    r"^claude-(?:opus|sonnet|haiku)-5(?:-\d+)*$",
-    r"^claude-(?:opus|sonnet|haiku)-5-(?:\d+)$",
+    # Claude 5 代及以后：opus-5 / sonnet-5 / sonnet-5-5 / sonnet-5.5 / claude-5-sonnet …
+    # 注意不能匹配 opus-4-5（4 代仍支持），所以要求 5+ 出现在型号末尾段或作为主版本
+    r"^claude-(?:opus|sonnet|haiku)-(?:5|6|[7-9]|\d{2,})(?:[-.]\d+)*$",
+    r"^claude-(?:5|6|[7-9]|\d{2,})(?:[-.]\d+)?-(?:opus|sonnet|haiku)$",
 )
 
 

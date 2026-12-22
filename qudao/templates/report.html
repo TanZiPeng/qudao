@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>质检报告 #{{ run.id }} · {{ channel.name }}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f7f7;color:#171717;font:14px/1.7 system-ui,sans-serif}
+main{max-width:880px;margin:4vh auto;background:white;border:1px solid #ddd;padding:4%;border-radius:20px;overflow-wrap:anywhere}
+header{color:#333;font-weight:700;letter-spacing:.1em}
+h1{margin:18px 0 0;line-height:1.3}
+h2{font-size:18px;margin-top:35px}
+p,footer{color:#555;overflow-wrap:anywhere}
+section{display:flex;flex-wrap:wrap;gap:20px;background:#f6f6f6;border-radius:14px;padding:22px}
+section div{flex:auto}
+strong{font-size:22px;display:block}
+article{display:grid;grid-template-columns:1fr auto;gap:4px 14px;padding:14px 0;border-bottom:1px solid #ddd;break-inside:avoid}
+article p{grid-column:1/-1;margin:0}
+.pass{color:#15803d}.fail{color:#b91c1c}.skip{color:#6b7280}
+footer{margin-top:40px;font-size:13px}
+.exchange{border-top:1px solid #ddd}
+.exchange pre{margin:6px 0 12px;padding:10px;background:#f4f5f7;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:none}
+.exchange details{margin-top:8px}
+.exchange summary{cursor:pointer;color:#333;font-weight:600}
+@media print{main{padding:0;margin:0}body{background:white}details{display:block}}
+</style>
+<main>
+{% set result = run.result %}
+{% set policy = run.policy %}
+<header>渠道测试报告 #{{ run.id }}</header>
+<h1>{{ channel.name }}</h1>
+<p>{{ run.models|join('、') }} · {{ run.protocol }} · {{ run.connection_mode or '历史配置' }}<br>提交时间 {{ run.created[:19]|replace('T',' ') }} UTC</p>
+<section>
+<div>检测结论<strong class="{{ 'pass' if result.passed else 'fail' }}">{{ '达标' if result.passed else '未达标' }}</strong></div>
+<div>最低成功率<strong>{{ result.success }}%</strong></div>
+<div>最高 P95 耗时<strong>{{ result.p95_ms }} ms</strong></div>
+<div>人工审核<strong>{{ {'pending':'待审核','failed':'未送审','approved':'已通过','rejected':'已驳回'}[run.status] }}</strong></div>
+</section>
+<h2>本次验收标准</h2>
+<p>采样 {{ policy.samples }} 次 · 成功率 ≥ {{ policy.min_success }}% · P95 ≤ {{ policy.max_p95_ms }} ms<br>
+流式输出：{{ '必测' if policy.require_stream else '非必测' }} · 工具调用：{{ '必测' if policy.require_tools else '非必测' }}
+{% if policy.require_limit %} · 输出上限透传{% endif %}{% if policy.require_profile %} · 匹配时执行模型专用探针{% endif %}
+{% if policy.require_multiturn %} · 多轮对话{% endif %}{% if policy.require_signature %} · Claude 签名标签{% endif %}{% if policy.require_params %} · 参数校验{% endif %}{% if policy.require_cutoff %} · 知识截止{% endif %}{% if policy.require_identity %} · 身份询问{% endif %}</p>
+{% if policy.require_stream and policy.stream_samples %}
+<p>流式 {{ policy.stream_samples }} 次 · TTFT P10 / 平均 / P95 上限：{{ policy.max_ttft_p10_ms }} / {{ policy.max_ttft_avg_ms }} / {{ policy.max_ttft_p95_ms }} ms · 速度 P10 下限 {{ policy.min_tps }} tok/s（0 表示仅观察）</p>
+{% endif %}
+{% for item in result.models|default([result]) %}
+<h2>{{ item.model|default(run.model) }}{% if run.mappings and run.mappings.get(item.model) %} → {{ run.mappings[item.model] }}{% endif %} · {{ '达标' if item.passed else '未达标' }}</h2>
+<p>{{ item.profile }} · 基础成功率 {{ item.success }}% · P95 {{ item.p95_ms }} ms</p>
+{% if item.metrics %}
+{% set metrics = item.metrics %}
+<section>
+<div>流式成功率<strong>{{ metrics.stream_success }}%</strong>{{ metrics.measured }}/{{ metrics.requested }} 次</div>
+<div>首 token P10 / 平均 / P95（ms）<strong>{{ metrics.ttft_p10_ms or '—' }} / {{ metrics.ttft_avg_ms or '—' }} / {{ metrics.ttft_p95_ms or '—' }}</strong></div>
+<div>输出速度 P10 / 平均（tok/s）<strong>{{ metrics.tps_p10 or '—' }} / {{ metrics.tps_avg or '—' }}</strong>{{ metrics.throughput_samples }} 次可计量</div>
+</section>
+<p>从请求开始计至首个可见正文块。输出速度按上游用量扣除已报告推理 token 和首 token 后除以首末可见块间隔估算，不代表供应商并发容量。</p>
+{% endif %}
+{% for check in item.checks %}
+<article><b>{{ check.name }}</b><b class="{{ 'skip' if check.skipped else 'pass' if check.ok else 'fail' }}">{{ '未执行' if check.skipped else '需复核' if check.warning else '通过' if check.ok else '未通过' }}</b><p>{{ check.detail }}</p></article>
+{% endfor %}
+{% set requests = transcripts.get(item.model|default(run.model)) or [] %}
+{% if requests %}
+<h2>原始请求与响应 · {{ item.model|default(run.model) }}（{{ requests|length }} 次）</h2>
+{% for req in requests %}
+<article class="exchange">
+<b>#{{ loop.index }} {{ req.stage|default('请求') }}</b><b>{{ req.outcome or '已发送' }}</b>
+<p>{{ req.method|default('POST') }} {{ req.url|default('') }} · HTTP {{ req.status or '—' }}{% if req.duration_ms %} · {{ '%.0f'|format(req.duration_ms) }} ms{% endif %}{% if req.error %} · {{ req.error }}{% endif %}</p>
+{% if req.reply %}<p><b>模型回复：</b>{{ req.reply }}</p>{% endif %}
+<details open><summary>请求与响应详情</summary>
+<p><b>Request Headers</b></p><pre>{{ req.request_headers|default({}, true)|tojson(indent=2) }}</pre>
+<p><b>Request Body</b></p><pre>{{ req.request_body|default("") }}</pre>
+<p><b>Response Headers</b></p><pre>{{ req.response_headers|default({}, true)|tojson(indent=2) }}</pre>
+<p><b>Response Body</b></p><pre>{{ req.response_body|default('') or '（无响应正文）' }}</pre>
+</details>
+</article>
+{% endfor %}
+{% endif %}
+{% endfor %}
+<footer>该报告仅反映本次采样，不证明上游订阅类型、授权归属或长期可用性。人工审核意见仅在平台内展示。可通过浏览器打印为 PDF。</footer>
+</main>
+</html>

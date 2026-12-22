@@ -90,6 +90,9 @@ class Anthropic(Adapter):
             res.cached_tokens = u["cache_read_input_tokens"]
         if "cache_creation_input_tokens" in u:
             res.cache_write_tokens = u["cache_creation_input_tokens"]
+        details = u.get("output_tokens_details") or {}
+        if isinstance(details, dict) and details.get("thinking_tokens") is not None:
+            res.reasoning_tokens = details["thinking_tokens"]
 
     def parse(self, obj: dict, res: Result):
         if obj.get("type") == "error":
