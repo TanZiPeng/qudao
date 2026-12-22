@@ -273,11 +273,11 @@ class PortalTest(unittest.TestCase):
         from qudao.portal import create_app
 
         entry = self.channel("persist", ["gpt-4o", "alias-model"], {"alias-model": "gpt-4o"})
-        cookie = self.customer.get_cookie("__Host-qd")
+        cookie = self.customer.get_cookie("qd_session")
         self.assertIsNotNone(cookie)
         restarted = create_app(self.directory)
         client = restarted.test_client()
-        client.set_cookie("__Host-qd", cookie.value, domain="localhost")
+        client.set_cookie("qd_session", cookie.value, domain="localhost")
         state = client.get("/api/state")
         self.assertEqual(state.status_code, 200)
         self.assertEqual([item["id"] for item in state.json["channels"]], [entry["id"]])

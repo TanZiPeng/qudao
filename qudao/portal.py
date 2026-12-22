@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS by_owner ON runs(owner,id);
 CREATE TABLE IF NOT EXISTS workbench(
  id TEXT PRIMARY KEY, owner INTEGER, token TEXT, expires REAL, payload TEXT);
 """
-COOKIE = "__Host-qd"
+COOKIE = "qd_session"
 
 
 class BenchStore:
@@ -79,8 +79,6 @@ class BenchStore:
                 connection.execute("DELETE FROM workbench WHERE owner=?", (owner,))
             if token is not None:
                 connection.execute("DELETE FROM workbench WHERE token=?", (token,))
-
-COOKIE = "__Host-qd"
 
 
 def digest(value):
@@ -246,14 +244,15 @@ def create_app(directory="/var/lib/qudao-portal"):
         token = secrets.token_urlsafe(32)
         g.db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(token), user["id"], stamp + 43200))
         response = jsonify(ok=True)
-        response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="Strict", max_age=43200)
+        response.set_cookie(COOKIE, token, secure=request.is_secure, httponly=True, samesite="Strict",
+                            max_age=43200)
         return response
 
     @app.post("/api/logout")
     def logout():
         g.db.execute("DELETE FROM sessions WHERE token=?", (g.token,))
         response = jsonify(ok=True)
-        response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="Strict")
+        response.delete_cookie(COOKIE, secure=request.is_secure, httponly=True, samesite="Strict")
         return response
 
     @app.post("/api/password")

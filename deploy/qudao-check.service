@@ -4,4 +4,4 @@ After=qudao-portal.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/curl --silent --show-error --fail --retry 3 --retry-connrefused --max-time 10 --cacert /etc/qudao-portal/cert.pem https://localhost:9443/healthz
+ExecStart=/usr/bin/curl --silent --show-error --fail --retry 3 --retry-connrefused --max-time 10 http://localhost:9443/healthz

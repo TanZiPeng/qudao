@@ -7,9 +7,7 @@ DynamicUser=yes
 StateDirectory=qudao-portal
 StateDirectoryMode=0700
 WorkingDirectory=/opt/qudao-portal
-LoadCredential=key.pem:/etc/qudao-portal/key.pem
-LoadCredential=cert.pem:/etc/qudao-portal/cert.pem
-ExecStart=/opt/qudao-portal/venv/bin/gunicorn --no-control-socket --workers 1 --threads 8 --bind 0.0.0.0:9443 --certfile %d/cert.pem --keyfile %d/key.pem qudao.portal:create_app()
+ExecStart=/opt/qudao-portal/venv/bin/gunicorn --no-control-socket --workers 1 --threads 8 --bind 0.0.0.0:9443 qudao.portal:create_app()
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5

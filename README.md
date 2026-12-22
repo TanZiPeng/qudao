@@ -11,8 +11,8 @@
 - `qudao/portal.py`：Flask、SQLite WAL、角色和资源隔离。单 Gunicorn 进程、4 条检测线程、16 个在途任务；每用户同时最多 12 个在途任务，不限制单个渠道的模型数量（受 512 KB 请求体大小约束）。重启后中断任务需重提。不要多进程启动。
 - `qudao/catalog.py`：11 类渠道验收标准是采购建议，非官方 SLA，并为各渠道类型配置独立的专属探针清单（如 Bedrock 强制 `x-amzn-requestid`、Claude 渠道默认签名标签、Azure 部署映射复核、Vertex 项目/区域复核等）。标准改动不追溯历史。`qudao/inspection.py` 执行 3–10 次基础采样、可选的 3–20 次流式采样，以及工具、输出上限、真假流式、多轮对话、Claude 签名标签、temperature 参数校验、知识截止、身份询问、模型专用挑战和 Bedrock `x-amzn-requestid` 响应头校验。按默认配置，每个对话模型最多发出约 20–26 次请求（随渠道类型、模型和开关而定）；关闭不需要的检查项可降低成本。检测项清单按渠道类型与模型固定展示：基础请求未达标或被策略关闭的探针会显示为“未执行”，不会从结果中消失。
 - `qudao/performance.py` 在线计时并按模型计算分位；`qudao/evidence.py` 区分硬性失败和人工复核。完整口径、适用模型和规则局限见 `CHANNELS.md`。门户不运行本地控制台的全部重型探针。
-- `qudao/transport.py`：仅支持公网 IPv4 HTTPS 443，校验证书、固定解析地址、不跟随重定向。客户密钥会发送到填写的接口；只使用短期、最小权限、限额的专用密钥。公开报告不含用户名、域名、评语和原始响应；模型或部署名会显示，不要写入隐私。
-- 部署：将 `qudao/` 复制至 `/opt/qudao-portal/`，在该目录创建 `venv` 并安装 `requirements-portal.txt`。在 `/etc/qudao-portal/` 放置 `cert.pem`（完整证书链）和 `key.pem`，私钥仅 root 可读。安装 `deploy/` 内的 systemd 单元，执行 `sudo systemctl daemon-reload && sudo systemctl enable --now qudao-portal qudao-check.timer`。证书更新后重启服务；使用正式域名时同步调整 `qudao-check.service` 的健康检查地址及证书信任配置。
+- `qudao/transport.py`：仅支持公网 IPv4 HTTPS 443，校验证书、固定解析地址、不跟随重定向。客户密钥会发送到填写的接口；只使用短期、最小权限、限额的专用密钥。公开分享页包含检测项与脱敏后的原始请求/响应（认证信息与 Cookie 等会隐藏），不包含提交人和内部审核备注；模型名与请求地址会显示，不要写入隐私。
+- 部署：将 `qudao/` 复制至 `/opt/qudao-portal/`，在该目录创建 `venv` 并安装 `requirements-portal.txt`，安装 `deploy/` 内的 systemd 单元，执行 `sudo systemctl daemon-reload && sudo systemctl enable --now qudao-portal qudao-check.timer`。服务默认在 `0.0.0.0:9443` 提供 HTTP，访问地址为 `http://<服务器IP>:9443`。若需要 HTTPS，可在前面加带正式证书的反向代理，并同步调整 `qudao-check.service` 的健康检查地址。
 - 首次用 `admin` 和 `sudo cat /var/lib/qudao-portal/admin-password` 登录，改密后初始文件自动删除。数据库位于 `/var/lib/qudao-portal/portal.db`，定期用 SQLite 在线备份。健康检查 `journalctl -u qudao-check`。运行全量测试：`/opt/qudao-portal/venv/bin/python -m unittest discover tests`。
 
 ## 原有本地工具
