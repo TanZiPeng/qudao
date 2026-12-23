@@ -39,7 +39,11 @@ if (page) {
       throw Error('请重新登录')
     }
     const result = await response.json()
-    if (!response.ok) throw Error(result.error || '请求失败')
+    if (!response.ok) {
+      const error = Error(result.error || '请求失败')
+      error.needKey = !!result.need_key
+      throw error
+    }
     return result
   }
 
@@ -144,7 +148,26 @@ if (page) {
       const button = event.target.closest('[data-action]')
       if (!button) return
       const action = button.dataset.action
-      if (action === 'delete') {
+      if (action === 'retest') {
+        if (!confirm('将重新执行全部检测项并覆盖当前结果，继续？')) return
+        button.disabled = true
+        try {
+          await api('retest', { id: runId })
+          location.reload()
+        } catch (error) {
+          if (error.needKey) {
+            const key = prompt('该渠道密钥未保存，请重新输入 API Key 后完整重测：')
+            if (key) {
+              try {
+                await api('retest', { id: runId, key })
+                location.reload()
+                return
+              } catch (retryError) { alert(retryError.message) }
+            }
+          } else alert(error.message)
+          button.disabled = false
+        }
+      } else if (action === 'delete') {
         if (!confirm(`删除测试记录 #${runId}？删除后无法恢复，公开分享链接也会失效。`)) return
         button.disabled = true
         try {

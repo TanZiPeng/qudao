@@ -78,7 +78,11 @@ async function api(path, data) {
     login()
     throw Error('请登录')
   }
-  if (!response.ok) throw Error(result.error || '请求失败')
+  if (!response.ok) {
+    const error = Error(result.error || '请求失败')
+    error.needKey = !!result.need_key
+    throw error
+  }
   return result
 }
 
@@ -247,10 +251,9 @@ function channelForm(entry,kind,template=null) {
     Object.entries(state.catalog).filter(([,item])=>item.family===group).map(([value,item])=>
       `<option value="${value}" ${value===selectedKind?'selected':''}>${escapeHTML(item.name)}</option>`).join('')
   }</optgroup>`).join('')
-  const title=entry?'编辑渠道账号':template?'重测 / 复用渠道配置':'添加渠道账号'
+  const title=entry?'编辑渠道账号':'添加渠道账号'
   openPanel(title,`<form id="channel" autocomplete="off">
     ${entry?`<input type="hidden" name="id" value="${entry.id}">`:''}
-    ${template?`<div class="tip">${icon('help')}<span>历史测试记录不保存密钥。已预填渠道名称、类型、协议、地址与模型，请重新输入 API Key 后保存并测试。</span></div>`:''}
     <label>渠道账号名称<input name="name" required maxlength="60" value="${escapeHTML(draft.name)}" placeholder="例如：香港节点 01"></label>
     <label>渠道类型<select name="kind">${groups}</select></label>
     <label>接入协议<select name="protocol">${Object.entries(state.protocols).map(([value,title])=>`<option value="${value}">${escapeHTML(title)}</option>`).join('')}</select></label>
@@ -279,7 +282,7 @@ function channelForm(entry,kind,template=null) {
       <button type="button" id="fill-matches">填入全部匹配</button></div><div class="choices"></div></div>
     <div class="hint" id="limits"></div>
     <p class="muted">获取模型仅查询模型列表接口，不保证每个模型可调用。测试可能产生费用，全部模型达标后自动送审。</p>
-    <div class="actions">${entry?'<button class="primary">保存</button>':template?'<button class="primary" value="test">保存并测试</button><button value="save">仅保存</button>':'<button class="primary">添加</button><button value="more">添加并继续</button>'}${button('close','取消')}</div></form>`)
+    <div class="actions">${entry?'<button class="primary">保存</button>':'<button class="primary">添加</button><button value="more">添加并继续</button>'}${button('close','取消')}</div></form>`)
   modal.className='drawer'
   const form=modal.querySelector('form')
   const fields=form.elements
@@ -567,10 +570,20 @@ async function action(name,id) {
   if (name==='edit') return channelForm(entry,entry.kind)
   if (name==='reuse') {
     const target=state.runs.find(item=>item.id===Number(id))
-    if (!target) return
-    return channelForm(null,target.kind,{name:target.channel_name || target.host,kind:target.kind,
-      protocol:target.protocol,url:target.url || ('https://'+target.host),models:target.models || [],
-      mapping:target.mappings || {}})
+    if (!target || busy(target)) return
+    if (target.protocol==='images' && !confirm(`完整重测将重新发起全部检测项，可能产生图片生成费用。继续？`)) return
+    try {
+      await api('retest',{id:target.id})
+      toast('已提交完整重测')
+      return refresh()
+    } catch(error) {
+      if (!error.needKey) return toast(error.message)
+      return openPanel('重测需要重新填写密钥',`<form id="retest">
+        <input type="hidden" name="id" value="${target.id}">
+        <div class="tip">${icon('help')}<span>这是历史测试记录，密钥未保存。请输入 API Key 后将按当前标准完整重测全部检测项。</span></div>
+        <label>API Key / 访问令牌<input name="key" type="password" required autocomplete="new-password" placeholder="仅限已授权接口，不要填写账号密码或 Cookie"></label>
+        <div class="actions"><button class="primary">开始完整重测</button>${button('close','取消')}</div></form>`)
+    }
   }
   if (name==='remove' && confirm(`移除「${entry.name}」的渠道配置？密钥将随即删除，历史测试记录仍会保留。`)) {
     await api('remove',{id})
@@ -666,6 +679,7 @@ document.addEventListener('submit',async event=>{
     delete data.mapping_json
   }
   if (endpoint==='review') {data.id=Number(data.id); data.status=event.submitter.value}
+  if (endpoint==='retest') data.id=Number(data.id)
   if (endpoint==='policy') {
     const policy={}
     for (const [key] of policyFields) policy[key]=Math.round(Number(data[key])*scale(key))
@@ -686,6 +700,7 @@ document.addEventListener('submit',async event=>{
       return
     }
     if (endpoint==='channel' && event.submitter?.value==='more') channelForm(null,data.kind)
+    else if (endpoint==='retest') toast('已提交完整重测')
     else if (endpoint!=='login') toast(endpoint==='channel'?'渠道已保存，可单独点击测试':'操作成功')
   } catch(error) {toast(error.message)}
   finally {form.inert=false}

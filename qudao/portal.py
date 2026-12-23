@@ -633,6 +633,48 @@ def create_app(directory="/var/lib/qudao-portal"):
                        {"result": run["result"], "details": details})
         return {"ok": True, "id": run_id, "groups": groups}
 
+    @app.post("/api/retest")
+    def retest():
+        run_id = identifier()
+        row = g.db.execute("SELECT * FROM runs WHERE id=? AND owner=?",
+                           (run_id, g.user["id"])).fetchone()
+        require(row, "测试记录不存在", 404)
+        require(row["status"] not in ("queued", "running"), "正在检测，请等待完成后再重测", 409)
+        run = present(row)
+        kind, protocol, url = run["kind"], run["protocol"], run["url"]
+        entry = bench.find(g.user["id"], run_id=run_id)
+        if not entry:
+            entry = bench.find(g.user["id"], kind=kind, protocol=protocol, url=url)
+        if entry:
+            channel = replace(entry, name=run.get("channel_name") or entry.name,
+                              models=tuple(run["models"]), url=url,
+                              mapping=dict(run.get("mappings") or {}))
+        else:
+            supplied = g.data.get("key")
+            if not (isinstance(supplied, str) and re.fullmatch(r"[!-~]+", supplied)
+                    and supplied not in url):
+                message = "该渠道密钥已清除，请重新填写密钥后重测"
+                raise HTTPException(description=message, response=make_response(
+                    jsonify(error=message, need_key=True), 409))
+            channel = Channel(g.user["id"], g.token, run.get("channel_name") or CATALOG[kind]["name"],
+                              kind, protocol, url, tuple(run["models"]), supplied,
+                              gateway=not is_official_url(kind, protocol, url),
+                              mapping=dict(run.get("mappings") or {}))
+        snapshot = effective_policy(policies().get(kind, CATALOG[kind]["policy"]), protocol)
+        owner = g.user["id"]
+        g.db.execute("BEGIN IMMEDIATE")
+        current = g.db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
+        require(current and current["status"] not in ("queued", "running"),
+                "正在检测，请等待完成后再重测", 409)
+        busy = g.db.execute("SELECT owner FROM runs WHERE status IN ('running','queued')").fetchall()
+        require(len(busy) < 16 and sum(item["owner"] == owner for item in busy) < 12,
+                "测试队列已满，请稍后再试", 429)
+        g.db.execute("UPDATE runs SET status='queued', result=NULL, details=NULL, progress=NULL, "
+                     "reviewed=NULL, note='', policy=? WHERE id=?", (json.dumps(snapshot), run_id))
+        g.db.commit()
+        workers.submit(execute, run_id, channel, snapshot)
+        return {"ok": True, "id": run_id}
+
     @app.post("/api/delete")
     def delete_run():
         run_id = identifier()

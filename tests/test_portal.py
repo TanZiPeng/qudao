@@ -453,6 +453,52 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(other.post("/api/rerun", json=dict(id=run_id, groups=["basic"])).status_code, 404)
         self.assertEqual(other.post("/api/rerun", json=dict(id=9999, groups=["basic"])).status_code, 404)
 
+    def test_full_retest_replaces_result_and_uses_latest_policy(self):
+        channel_id = self.save_channel()
+        old = dict(passed=False, success=100, p95_ms=300,
+                   checks=[dict(name="随机回显", ok=False, detail="旧结果", group="basic")])
+        with patch("qudao.portal.inspect_resource", return_value=dict(old)):
+            run_id = self.customer.post("/api/run", json=dict(id=channel_id)).json["id"]
+            row = self.wait_run(run_id=run_id)
+        self.assertEqual(row["status"], "failed")
+        new = dict(passed=True, success=100, p95_ms=200,
+                   checks=[dict(name="随机回显", ok=True, detail="新结果", group="basic"),
+                           dict(name="提示缓存命中率", ok=True, detail="命中 95%", group="cache")],
+                   cache={"hit_ratio": 95.0, "samples": [], "sample_count": 2})
+        with patch("qudao.portal.inspect_resource", return_value=dict(new)) as inspect:
+            response = self.customer.post("/api/retest", json=dict(id=run_id))
+            self.assertEqual(response.status_code, 200, response.json)
+            row = self.wait_run(run_id=run_id)
+            self.assertEqual(inspect.call_args.kwargs, {"upstream": None})
+        self.assertEqual(row["status"], "pending")
+        model = row["result"]["models"][0]
+        self.assertEqual(model["p95_ms"], 200)
+        checks = {check["name"]: check for check in model["checks"]}
+        self.assertEqual(set(checks), {"随机回显", "提示缓存命中率"})
+        self.assertTrue(checks["随机回显"]["detail"] == "新结果")
+        self.assertEqual(model["cache"]["hit_ratio"], 95.0)
+        page = self.customer.get(f"/runs/{run_id}").get_data(as_text=True)
+        self.assertIn('data-action="retest"', page)
+        self.assertIn("完整重测", page)
+
+    def test_full_retest_requires_key_when_channel_removed(self):
+        channel_id = self.save_channel()
+        result = dict(passed=True, success=100, p95_ms=300,
+                      checks=[dict(name="随机回显", ok=True, detail="ok", group="basic")])
+        with patch("qudao.portal.inspect_resource", return_value=dict(result)):
+            run_id = self.customer.post("/api/run", json=dict(id=channel_id)).json["id"]
+            row = self.wait_run(run_id=run_id)
+        self.assertEqual(self.customer.post("/api/remove", json=dict(id=channel_id)).status_code, 200)
+        response = self.customer.post("/api/retest", json=dict(id=run_id))
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(response.json["need_key"])
+        with patch("qudao.portal.inspect_resource", return_value=dict(result)) as inspect:
+            response = self.customer.post("/api/retest", json=dict(id=run_id, key="new-secret"))
+            self.assertEqual(response.status_code, 200, response.json)
+            row = self.wait_run(run_id=run_id)
+            self.assertEqual(inspect.call_args.args[4], "new-secret")
+        self.assertEqual(row["status"], "pending")
+
     def test_old_record_can_rerun_newly_added_cache_probe(self):
         channel_id = self.save_channel()
         legacy_policy = dict(samples=5, min_success=100, max_p95_ms=10000,

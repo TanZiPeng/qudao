@@ -24,6 +24,7 @@
     {% if run.shared %}<button type="button" class="btn" data-action="revoke">撤销分享</button>{% endif %}
     {% endif %}
     {% if not busy %}
+    {% if rerun_owner %}<button type="button" class="btn" data-action="retest">完整重测</button>{% endif %}
     <button type="button" class="btn danger" data-action="delete">删除记录</button>
     {% endif %}
   </div>
@@ -106,7 +107,7 @@
     <div class="section-head">
       <div>
         <h3>重新测试选中项</h3>
-        <p class="section-note">沿用上次的渠道配置与密钥，只重新执行勾选的检测指标，其他检测结果保持不变。</p>
+        <p class="section-note">沿用上次的渠道配置与密钥，只重新执行勾选的检测指标，其他检测结果保持不变；如需全部重测，请点击顶部「完整重测」。</p>
       </div>
     </div>
     <form id="rerun" class="rerun-form">
