@@ -98,7 +98,7 @@ def check_policy(policy):
     limits = {"samples": (3, 10), "min_success": (50, 100), "max_p95_ms": (500, 60000),
               "stream_samples": (3, 20), "max_ttft_p10_ms": (0, 60000),
               "max_ttft_avg_ms": (0, 60000), "max_ttft_p95_ms": (0, 60000), "min_tps": (0, 10000),
-              "min_cache_hit": (0, 100)}
+              "min_cache_hit": (0, 100), "cache_samples": (2, 20)}
     flags = {"require_stream", "require_tools", "require_incremental", "require_limit", "require_profile",
              "require_multiturn", "require_signature", "require_params", "require_cutoff", "require_identity",
              "require_cache"}

@@ -230,7 +230,7 @@ class InspectionTest(unittest.TestCase):
         policy = dict(CATALOG["openai"]["policy"], require_stream=False, require_tools=False,
                       require_limit=False, require_profile=False, require_multiturn=False,
                       require_signature=False, require_params=False, require_cutoff=False,
-                      require_identity=False, require_cache=True, min_cache_hit=50)
+                      require_identity=False, require_cache=True, min_cache_hit=50, cache_samples=2)
         result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4.1",
                                   "test-only", policy, openai_reply)
         check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
@@ -266,13 +266,44 @@ class InspectionTest(unittest.TestCase):
         policy = dict(CATALOG["ccmax"]["policy"], require_stream=False, require_tools=False,
                       require_limit=False, require_profile=False, require_multiturn=False,
                       require_signature=False, require_params=False, require_cutoff=False,
-                      require_identity=False, require_cache=True, min_cache_hit=50)
+                      require_identity=False, require_cache=True, min_cache_hit=50, cache_samples=2)
         result = inspect_resource("ccmax", "anthropic", "https://gateway.example.org",
                                   "claude-sonnet-4-20250514", "test-only", policy, anthropic_reply)
         check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
         self.assertTrue(check["ok"], check)
         self.assertIn("98.0%", check["detail"])
         self.assertEqual(result["cache"]["first_cache_write"], 2500)
+
+    def test_cache_samples_configurable(self):
+        def reply(url, headers, payload):
+            raw = json.dumps(payload, ensure_ascii=False)
+            if "What does fact" in raw and "What does fact 3 say" not in raw:
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 3000, "completion_tokens": 5,
+                                  "prompt_tokens_details": {"cached_tokens": 2700}}}
+            elif "What does fact 3 say" in raw:
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 3000, "completion_tokens": 5,
+                                  "prompt_tokens_details": {"cached_tokens": 0}}}
+            else:
+                nonce = re.search(r"\b[a-f0-9]{12}\b", raw)[0]
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": nonce}, "finish_reason": "stop"}]}
+            return 200, {}, json.dumps(data).encode()
+
+        policy = dict(CATALOG["openai"]["policy"], require_stream=False, require_tools=False,
+                      require_limit=False, require_profile=False, require_multiturn=False,
+                      require_signature=False, require_params=False, require_cutoff=False,
+                      require_identity=False, require_cache=True, min_cache_hit=50, cache_samples=4)
+        result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4.1",
+                                  "test-only", policy, reply)
+        check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
+        self.assertTrue(check["ok"], check)
+        self.assertIn("共 3 次命中采样", check["detail"])
+        self.assertIn("90.0%", check["detail"])
+        self.assertEqual(result["cache"]["sample_count"], 4)
+        self.assertEqual(result["cache"]["hit_ratio"], 90.0)
+        cache_requests = [request for request in result["requests"] if "提示缓存校验" in request["stage"]]
+        self.assertEqual(len(cache_requests), 4)
 
     def test_bedrock_request_id_header(self):
         def reply(url, headers, payload, response_headers):
@@ -333,7 +364,7 @@ class InspectionTest(unittest.TestCase):
         result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4o",
                                   "top-secret-key", policy, reply)
         self.assertTrue(result["passed"], result)
-        self.assertEqual(len(result["requests"]), policy["samples"] + 2)
+        self.assertEqual(len(result["requests"]), policy["samples"] + policy["cache_samples"])
         self.assertTrue(any("提示缓存校验" in request["stage"] for request in result["requests"]))
         record = result["requests"][0]
         self.assertEqual(record["stage"], "基础请求 1/5")

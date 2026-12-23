@@ -68,7 +68,7 @@
       {% if run.policy.require_params %} · 参数校验{% endif %}
       {% if run.policy.require_cutoff %} · 知识截止{% endif %}
       {% if run.policy.require_identity %} · 身份询问{% endif %}
-      {% if run.policy.get('require_cache') %} · 提示缓存 ≥ {{ run.policy.min_cache_hit }}%{% endif %}
+      {% if run.policy.get('require_cache') %} · 提示缓存 ≥ {{ run.policy.min_cache_hit }}%（{{ run.policy.get('cache_samples', 2) }} 次）{% endif %}
     </div>
     {% if run.note and not public %}<div class="note"><b>备注：</b>{{ run.note }}</div>{% endif %}
     {% if busy %}

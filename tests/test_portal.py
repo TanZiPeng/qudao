@@ -60,6 +60,16 @@ class PortalTest(unittest.TestCase):
         self.admin.post("/api/access", json=dict(id=owner, active=False))
         self.assertEqual(self.customer.get("/api/state").status_code, 401)
 
+    def test_cache_policy_bounds(self):
+        item = self.admin.get("/api/state").json["catalog"]["openai"]["policy"]
+        for bad in (dict(item, cache_samples=1), dict(item, cache_samples=21),
+                    dict(item, min_cache_hit=101)):
+            self.assertEqual(self.admin.post("/api/policy", json=dict(kind="openai", policy=bad)).status_code, 400)
+        good = dict(item, cache_samples=8, min_cache_hit=60)
+        self.assertEqual(self.admin.post("/api/policy", json=dict(kind="openai", policy=good)).status_code, 200)
+        policy = self.customer.get("/api/state").json["catalog"]["openai"]["policy"]
+        self.assertEqual((policy["cache_samples"], policy["min_cache_hit"]), (8, 60))
+
     def test_password_change(self):
         response = self.customer.post("/api/password", json={
             "current": "example-password", "password": "another-password"})

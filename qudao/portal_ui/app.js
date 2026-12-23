@@ -30,13 +30,13 @@ const policyFields=[
   ['max_p95_ms','基础耗时 P95 上限 (秒)',.5,60],['stream_samples','流式采样次数',3,20],
   ['max_ttft_p10_ms','TTFT P10 上限 (秒)',0,60],['max_ttft_avg_ms','平均首 token 上限 (秒)',0,60],
   ['max_ttft_p95_ms','TTFT P95 上限 (秒)',0,60],['min_tps','输出速度 P10 下限 (tok/s)',0,10000],
-  ['min_cache_hit','缓存命中率下限 (%)',0,100]
+  ['min_cache_hit','缓存命中率下限 (%)',0,100],['cache_samples','缓存采样次数 (2–20)',2,20]
 ]
 const flags={require_stream:'流式测速',require_incremental:'真假流式（持续增量）',require_multiturn:'多轮对话',require_tools:'工具参数',require_limit:'输出上限透传',require_profile:'模型专用探针',require_signature:'Claude 签名标签',require_params:'参数透传 / 不支持参数',require_cutoff:'知识截止',require_identity:'身份询问',require_cache:'提示缓存命中率'}
 const scale=key=>key.endsWith('_ms')?1000:1
 const duration=value=>value==null?'—':`${(value/1000).toFixed(3)} s`
 const rate=value=>value==null?'—':`${value} tok/s`
-const requestCount=policy=>policy.samples+(policy.require_stream?policy.stream_samples:0)+Number(policy.require_tools)+Number(!!policy.require_limit)+Number(!!policy.require_profile)+Number(!!policy.require_multiturn)*3+Number(!!policy.require_signature)+Number(!!policy.require_params)+Number(!!policy.require_cutoff)*2+Number(!!policy.require_identity)+Number(!!policy.require_cache)*2
+const requestCount=policy=>policy.samples+(policy.require_stream?policy.stream_samples:0)+Number(policy.require_tools)+Number(!!policy.require_limit)+Number(!!policy.require_profile)+Number(!!policy.require_multiturn)*3+Number(!!policy.require_signature)+Number(!!policy.require_params)+Number(!!policy.require_cutoff)*2+Number(!!policy.require_identity)+(policy.require_cache?policy.cache_samples:0)
 function policyText(policy) {
   const parts=[`基础 ${policy.samples} 次`,`成功率 ≥ ${policy.min_success}%`,`全程 P95 ≤ ${policy.max_p95_ms/1000}s`]
   if (policy.require_stream) {
@@ -55,7 +55,7 @@ function policyText(policy) {
   if (policy.require_params) parts.push('参数校验')
   if (policy.require_cutoff) parts.push('知识截止')
   if (policy.require_identity) parts.push('身份询问')
-  if (policy.require_cache) parts.push(`提示缓存 ≥ ${policy.min_cache_hit}%`)
+  if (policy.require_cache) parts.push(`提示缓存 ≥ ${policy.min_cache_hit}%（${policy.cache_samples} 次）`)
   return parts.join(' · ')
 }
 let state, admin, page='overview', filter='', timer, epoch=0, search='', family=''

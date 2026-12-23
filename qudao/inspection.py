@@ -728,20 +728,27 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
     cache_info = None
     if policy.get("require_cache") and adapter is not None and success >= policy["min_success"]:
         prefix = _cache_prefix()
-        first_status, first_data, first_error, first_result = probe_call(
-            "提示缓存校验 1/2（写入）",
+        cache_samples = max(2, int(policy.get("cache_samples", 2)))
+        first_status, _, first_error, first_result = probe_call(
+            f"提示缓存校验 1/{cache_samples}（写入）",
             Call(messages=[{"role": "user", "content": "What does fact 3 say? Reply briefly."}],
                  system=prefix, cache_system=True, max_tokens=128))
-        second_status = None
-        second_error = second_result = None
+        measured_results = []
+        failed_status = failed_error = None
         if not first_error:
-            second_status, _, second_error, second_result = probe_call(
-                "提示缓存校验 2/2（命中）",
-                Call(messages=[{"role": "user", "content": "What does fact 4 say? Reply briefly."}],
-                     system=prefix, cache_system=True, max_tokens=128))
-        if first_error or second_error:
-            status = first_status if first_error else second_status
-            error = first_error or second_error
+            for index in range(2, cache_samples + 1):
+                status, _, error, result = probe_call(
+                    f"提示缓存校验 {index}/{cache_samples}（命中）",
+                    Call(messages=[{"role": "user", "content":
+                                    f"What does fact {index + 2} say? Reply briefly."}],
+                         system=prefix, cache_system=True, max_tokens=128))
+                if error:
+                    failed_status, failed_error = status, error
+                    break
+                measured_results.append(result)
+        error = first_error or failed_error
+        status = first_status if first_error else failed_status
+        if error:
             if 400 <= (status or 0) < 500:
                 checks.append(dict(name="提示缓存命中率", ok=True, warning=True,
                                    detail=f"渠道明确拒绝缓存校验请求（HTTP {status}）：{error}"))
@@ -749,36 +756,57 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                 checks.append(dict(name="提示缓存命中率", ok=False,
                                    detail=f"缓存校验请求失败：{error}"))
         else:
-            incoming = second_result.input_tokens
-            cached = second_result.cached_tokens
-            written = second_result.cache_write_tokens
-            first_written = first_result.cache_write_tokens
-            if cached is None:
-                cache_info = dict(hit_ratio=None, cached_tokens=None, input_tokens=incoming,
-                                  cache_write_tokens=written, first_cache_write=first_written)
-                checks.append(dict(name="提示缓存命中率", ok=True, warning=True,
-                                   detail="响应未返回缓存用量字段（cached_tokens），无法判断缓存命中率；"
-                                          "部分模型或中转不暴露该字段"))
-            else:
+            samples = []
+            for result in measured_results:
+                incoming = result.input_tokens
+                cached = result.cached_tokens
+                written = result.cache_write_tokens
+                if cached is None:
+                    samples.append(dict(cached_tokens=None, input_tokens=incoming,
+                                        cache_write_tokens=written, hit_ratio=None))
+                    continue
                 if protocol in ("anthropic", "bedrock"):
                     total = (incoming or 0) + (cached or 0) + (written or 0)
                 else:
                     total = incoming or 0
                 ratio = round(cached * 100 / total, 1) if total else 0.0
+                samples.append(dict(cached_tokens=cached, input_tokens=total,
+                                    cache_write_tokens=written, hit_ratio=ratio))
+            measured = [sample for sample in samples if sample["hit_ratio"] is not None]
+            first_written = first_result.cache_write_tokens
+            if not measured:
+                cache_info = dict(hit_ratio=None, cached_tokens=None, input_tokens=None,
+                                  cache_write_tokens=None, first_cache_write=first_written,
+                                  samples=samples, sample_count=cache_samples)
+                checks.append(dict(name="提示缓存命中率", ok=True, warning=True,
+                                   detail="响应未返回缓存用量字段（cached_tokens），无法判断缓存命中率；"
+                                          "部分模型或中转不暴露该字段"))
+            else:
+                cached_total = sum(sample["cached_tokens"] for sample in measured)
+                input_total = sum(sample["input_tokens"] for sample in measured)
+                ratio = round(cached_total * 100 / input_total, 1) if input_total else 0.0
                 threshold = policy.get("min_cache_hit", 0)
-                cache_info = dict(hit_ratio=ratio, cached_tokens=cached, input_tokens=total,
-                                  cache_write_tokens=written, first_cache_write=first_written)
-                if cached > 0 and ratio >= threshold:
-                    checks.append(dict(name="提示缓存命中率", ok=True,
-                                       detail=f"命中 {cached} / {total} tokens（命中率 {ratio:.1f}%），"
-                                              f"要求 ≥ {threshold}%；首次写入 {first_written or 0} tokens"))
-                elif cached > 0:
+                missing = len(samples) - len(measured)
+                ratios_text = " / ".join(f"{sample['hit_ratio']:.1f}%" for sample in measured)
+                cache_info = dict(hit_ratio=ratio, cached_tokens=cached_total, input_tokens=input_total,
+                                  cache_write_tokens=sum((sample["cache_write_tokens"] or 0) for sample in measured),
+                                  first_cache_write=first_written, samples=samples,
+                                  sample_count=cache_samples)
+                detail = (f"命中 {cached_total} / {input_total} tokens（平均命中率 {ratio:.1f}%），"
+                          f"共 {len(measured)} 次命中采样（{ratios_text}），要求 ≥ {threshold}%；"
+                          f"首次写入 {first_written or 0} tokens")
+                if missing:
+                    detail += f"；{missing} 次未返回缓存字段"
+                if cached_total > 0 and ratio >= threshold and not missing:
+                    checks.append(dict(name="提示缓存命中率", ok=True, detail=detail))
+                elif cached_total > 0 and ratio >= threshold:
+                    checks.append(dict(name="提示缓存命中率", ok=True, warning=True, detail=detail))
+                elif cached_total > 0:
                     checks.append(dict(name="提示缓存命中率", ok=False,
-                                       detail=f"命中 {cached} / {total} tokens（命中率 {ratio:.1f}%），"
-                                              f"低于要求 ≥ {threshold}%"))
+                                       detail=f"{detail}，低于要求 ≥ {threshold}%"))
                 else:
                     checks.append(dict(name="提示缓存命中率", ok=False,
-                                       detail=f"第 2 次相同长前缀请求未命中缓存（0/{total} tokens，命中率 0%）；"
+                                       detail=f"{len(measured)} 次相同长前缀请求均未命中缓存（命中率 0%）；"
                                               "渠道可能未透传或不支持提示缓存"))
     if adapter is not None and protocol != "bedrock":
         version = next(iter(versions), "").lower().removeprefix("models/")

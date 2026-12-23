@@ -40,7 +40,7 @@ footer{margin-top:40px;font-size:13px}
 <p>采样 {{ policy.samples }} 次 · 成功率 ≥ {{ policy.min_success }}% · P95 ≤ {{ policy.max_p95_ms }} ms<br>
 流式输出：{{ '必测' if policy.require_stream else '非必测' }} · 工具调用：{{ '必测' if policy.require_tools else '非必测' }}
 {% if policy.require_limit %} · 输出上限透传{% endif %}{% if policy.require_profile %} · 匹配时执行模型专用探针{% endif %}
-{% if policy.require_multiturn %} · 多轮对话{% endif %}{% if policy.require_signature %} · Claude 签名标签{% endif %}{% if policy.require_params %} · 参数校验{% endif %}{% if policy.require_cutoff %} · 知识截止{% endif %}{% if policy.require_identity %} · 身份询问{% endif %}{% if policy.get('require_cache') %} · 提示缓存 ≥ {{ policy.min_cache_hit }}%{% endif %}</p>
+{% if policy.require_multiturn %} · 多轮对话{% endif %}{% if policy.require_signature %} · Claude 签名标签{% endif %}{% if policy.require_params %} · 参数校验{% endif %}{% if policy.require_cutoff %} · 知识截止{% endif %}{% if policy.require_identity %} · 身份询问{% endif %}{% if policy.get('require_cache') %} · 提示缓存 ≥ {{ policy.min_cache_hit }}%（{{ policy.get('cache_samples', 2) }} 次）{% endif %}</p>
 {% if policy.require_stream and policy.stream_samples %}
 <p>流式 {{ policy.stream_samples }} 次 · TTFT P10 / 平均 / P95 上限：{{ policy.max_ttft_p10_ms }} / {{ policy.max_ttft_avg_ms }} / {{ policy.max_ttft_p95_ms }} ms · 速度 P10 下限 {{ policy.min_tps }} tok/s（0 表示仅观察）</p>
 {% endif %}

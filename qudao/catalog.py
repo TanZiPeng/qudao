@@ -30,7 +30,7 @@ PROTOCOLS = {
 }
 NON_CHAT = {"embeddings", "images", "rerank"}
 PERFORMANCE = dict(stream_samples=5, max_ttft_p10_ms=2000, max_ttft_avg_ms=4000,
-                   max_ttft_p95_ms=8000, min_tps=8, min_cache_hit=50, require_limit=True,
+                   max_ttft_p95_ms=8000, min_tps=8, min_cache_hit=50, cache_samples=5, require_limit=True,
                    require_incremental=True, require_profile=True, require_multiturn=True,
                    require_signature=True, require_params=True, require_cutoff=True,
                    require_identity=True, require_cache=True)
