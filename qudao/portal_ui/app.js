@@ -257,7 +257,7 @@ function channelForm(entry,kind,template=null) {
     <div id="guidance" class="muted"></div>
     <label>接口地址<input type="url" name="url" required maxlength="1024"></label>
     <label>API Key / 访问令牌<input name="key" type="password" autocomplete="new-password" ${entry?'':'required'}
-      placeholder="${entry?'留空沿用原密钥；更换接口需重填':'仅限已授权接口，不要填写账号密码或 Cookie'}"></label>
+      placeholder="${entry?'留空沿用已保存的密钥':'仅限已授权接口，不要填写账号密码或 Cookie'}"></label>
     <div class="row model-head-row"><label for="model-entry">测试模型 / 部署名 <span class="required">*</span></label>
       <button type="button" id="load-models" title="按所选协议查询上游模型列表">获取模型</button></div>
     <div class="model-box" id="model-box">

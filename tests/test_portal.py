@@ -97,9 +97,13 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.admin.post("/api/run", json=target).status_code, 404)
         edit = dict(entry, name="beta", key="")
         self.assertEqual(self.customer.post("/api/channel", json=edit).status_code, 200)
-        for changes in (dict(models=["gpt-4o"] * 2), dict(models=[]), dict(url="https://another.org/v1"),
-                        dict(protocol="responses"), dict(models=["not/a/model"])):
+        for changes in (dict(models=["gpt-4o"] * 2), dict(models=[]), dict(models=["not/a/model"])):
             self.assertEqual(self.customer.post("/api/channel", json=dict(edit, **changes)).status_code, 400)
+        for changes in (dict(url="https://another.org/v1"), dict(protocol="responses")):
+            response = self.customer.post("/api/channel", json=dict(edit, **changes))
+            self.assertEqual(response.status_code, 200, response.json)
+        saved = self.customer.get("/api/state").json["channels"][0]
+        self.assertNotIn(entry["key"], json.dumps(saved))
         self.customer.post("/api/logout", json={})
         self.login(self.customer, "供应商甲", "example-password")
         self.assertEqual([item["id"] for item in self.customer.get("/api/state").json["channels"]], [entry["id"]])
@@ -235,9 +239,16 @@ class PortalTest(unittest.TestCase):
         data = dict(entry, key="")
         with patch("qudao.portal.get", return_value=(200, {}, b'{"data":[]}')) as fetch:
             self.assertEqual(self.admin.post("/api/models", json=data).status_code, 404)
-            for changes in (dict(url="https://another.org"), dict(protocol="responses"), dict(kind="ccmax")):
-                self.assertEqual(self.customer.post("/api/models", json=dict(data, **changes)).status_code, 400)
             fetch.assert_not_called()
+            for changes, destination in (
+                    (dict(url="https://another.org"), "https://another.org/v1/models"),
+                    (dict(protocol="responses"), "https://example.org/v1/models"),
+                    (dict(kind="ccmax"), "https://example.org/v1/models")):
+                fetch.reset_mock()
+                response = self.customer.post("/api/models", json=dict(data, **changes))
+                self.assertEqual(response.status_code, 200, response.json)
+                fetch.assert_called_once_with(destination, {"Authorization": "Bearer " + entry["key"]})
+            fetch.reset_mock()
             self.assertEqual(self.customer.post("/api/models", json=data).status_code, 200)
             fetch.assert_called_once_with("https://example.org/v1/models",
                                           {"Authorization": "Bearer " + entry["key"]})

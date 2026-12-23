@@ -381,8 +381,6 @@ def create_app(directory="/var/lib/qudao-portal"):
             require(False, str(problem))
         gateway = not is_official_url(kind, protocol, url)
         if previous and not g.data.get("key"):
-            require((url, kind, protocol) == (previous.url, previous.kind, previous.protocol),
-                    "地址、类型或协议变化后请重新输入密钥")
             key = previous.key
         else:
             key = text("key", 8192)
