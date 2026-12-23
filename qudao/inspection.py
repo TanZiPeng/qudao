@@ -18,6 +18,67 @@ from .model_families import supports_temperature
 from .performance import copy_call, performance, sample_text
 
 
+PROBE_GROUPS = [
+    ("basic", "基础请求"),
+    ("stream", "流式测速"),
+    ("profile", "模型专用探针"),
+    ("limit", "输出上限透传"),
+    ("tools", "工具参数校验"),
+    ("signature", "Claude 签名标签"),
+    ("params", "参数校验"),
+    ("multiturn", "多轮对话"),
+    ("cutoff", "知识截止"),
+    ("identity", "身份询问"),
+    ("cache", "提示缓存命中率"),
+]
+PROBE_LABELS = dict(PROBE_GROUPS)
+PROBE_ORDER = {key: index for index, (key, _) in enumerate(PROBE_GROUPS)}
+CHECK_GROUPS = {
+    "stream": {"流式挑战成功率", "吞吐量计量复核", "流式分块复核", "真假流式（持续增量）",
+               "TTFT P10", "平均首 token", "TTFT P95", "输出速度 P10"},
+    "profile": {"随机 JSON Schema 约束", "停止序列透传", "模型专用探针"},
+    "limit": {"输出上限透传"},
+    "tools": {"工具参数校验"},
+    "signature": {"Claude 签名标签"},
+    "params": {"temperature 参数校验", "不支持参数校验"},
+    "multiturn": {"多轮对话记忆"},
+    "cutoff": {"知识截止"},
+    "identity": {"身份询问"},
+    "cache": {"提示缓存命中率"},
+}
+
+
+def check_group(name):
+    for group, names in CHECK_GROUPS.items():
+        if name in names:
+            return group
+    return "basic"
+
+
+def merge_result(old, new, groups):
+    selected = set(groups or ())
+    for check in old.get("checks", []):
+        check.setdefault("group", check_group(check["name"]))
+    kept = [check for check in old.get("checks", [])
+            if check.get("group") not in selected]
+    merged_checks = kept + [dict(check, group=check.get("group") or check_group(check["name"]))
+                            for check in new.get("checks", [])]
+    merged_checks.sort(key=lambda check: PROBE_ORDER.get(check.get("group"), 99))
+    result = dict(old)
+    result["checks"] = merged_checks
+    result["passed"] = all(check.get("ok") for check in merged_checks)
+    if "basic" in selected:
+        result["success"] = new.get("success")
+        result["p95_ms"] = new.get("p95_ms")
+    if "stream" in selected:
+        result["metrics"] = new.get("metrics")
+    if "cache" in selected:
+        result["cache"] = new.get("cache")
+    if new.get("profile"):
+        result["profile"] = new["profile"]
+    return result
+
+
 SENSITIVE_QUERY = re.compile(r"(?i)([?&](?:key|api[-_]?key|token|access_token|secret|signature|sig)=)[^&]*")
 SENSITIVE_HEADER = ("authorization", "api-key", "api_key", "x-api-key", "x-goog-api-key",
                     "cookie", "token", "secret")
@@ -257,10 +318,16 @@ def valid_task(protocol, data):
         return False
 
 
-def inspect_resource(kind, protocol, url, model, key, policy, post, progress=None, upstream=None):
+def inspect_resource(kind, protocol, url, model, key, policy, post, progress=None, upstream=None,
+                     probes=None):
     request_model = upstream or model
     url = endpoint_base(url, protocol)
     policy = effective_policy({**PERFORMANCE, **policy}, protocol)
+    selected = None if probes is None else set(probes)
+
+    def wanted(group):
+        return selected is None or group in selected
+
     adapter = None if protocol in NON_CHAT else codec(protocol, url, key)
     if protocol == "chat" and request_model.lower().startswith(("claude", "gemini")):
         adapter.ch["max_tokens_field"] = "max_tokens"
@@ -460,41 +527,44 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
         return None
 
     count = policy["samples"]
-    for sample in range(count):
-        stage(f"基础请求 {sample + 1}/{count}")
-        started = time.monotonic()
-        problem = attempt("basic")
-        elapsed.append((time.monotonic() - started) * 1000)
-        if problem:
-            errors[problem] += 1
-    successes = count - sum(errors.values())
-    success = 100 * successes / count
-    latency = math.ceil(sorted(elapsed)[math.ceil(count * .95) - 1])
-    summary = "；".join(f"{name} × {number}" for name, number in errors.items())
-    if adapter is not None:
-        checks.append(dict(name=f"{protocol} 协议结构",
-                           ok=100 * valid_envelopes / count >= policy["min_success"],
-                           detail=f"{valid_envelopes}/{count} 次返回预期的文本消息结构"))
-    title = {"embeddings": "向量数值检查", "rerank": "重排首位匹配与得分",
-             "images": "图片链接格式或文件头检查"}.get(protocol, "随机回显")
-    checks.append(dict(name=title, ok=success >= policy["min_success"],
-                       detail=f"{successes}/{count} 次成功。{summary}"))
-    checks.append(dict(name="全程耗时 P95", ok=latency <= policy["max_p95_ms"],
-                       detail=f"{latency} ms，含异常请求"))
-    if observations:
-        checks.extend(evidence(kind, protocol, request_model, observations))
-    if protocol == "bedrock" and observations:
-        with_id = sum(any(str(name).lower() == "x-amzn-requestid" and str(value).strip()
-                          for name, value in (headers or {}).items())
-                      for headers, data, result in observations)
-        total = len(observations)
-        checks.append(dict(
-            name="Bedrock 请求标识（x-amzn-requestid）", ok=with_id == total,
-            detail=f"{with_id}/{total} 次响应包含 x-amzn-requestid" +
-                   ("" if with_id == total else
-                    "，缺少 AWS Bedrock 专属请求标识，疑似非原生端点或代理剥离了响应头")))
+    success = latency = None
+    if wanted("basic"):
+        for sample in range(count):
+            stage(f"基础请求 {sample + 1}/{count}")
+            started = time.monotonic()
+            problem = attempt("basic")
+            elapsed.append((time.monotonic() - started) * 1000)
+            if problem:
+                errors[problem] += 1
+        successes = count - sum(errors.values())
+        success = 100 * successes / count
+        latency = math.ceil(sorted(elapsed)[math.ceil(count * .95) - 1])
+        summary = "；".join(f"{name} × {number}" for name, number in errors.items())
+        if adapter is not None:
+            checks.append(dict(name=f"{protocol} 协议结构",
+                               ok=100 * valid_envelopes / count >= policy["min_success"],
+                               detail=f"{valid_envelopes}/{count} 次返回预期的文本消息结构"))
+        title = {"embeddings": "向量数值检查", "rerank": "重排首位匹配与得分",
+                 "images": "图片链接格式或文件头检查"}.get(protocol, "随机回显")
+        checks.append(dict(name=title, ok=success >= policy["min_success"],
+                           detail=f"{successes}/{count} 次成功。{summary}"))
+        checks.append(dict(name="全程耗时 P95", ok=latency <= policy["max_p95_ms"],
+                           detail=f"{latency} ms，含异常请求"))
+        if observations:
+            checks.extend(evidence(kind, protocol, request_model, observations))
+        if protocol == "bedrock" and observations:
+            with_id = sum(any(str(name).lower() == "x-amzn-requestid" and str(value).strip()
+                              for name, value in (headers or {}).items())
+                          for headers, data, result in observations)
+            total = len(observations)
+            checks.append(dict(
+                name="Bedrock 请求标识（x-amzn-requestid）", ok=with_id == total,
+                detail=f"{with_id}/{total} 次响应包含 x-amzn-requestid" +
+                       ("" if with_id == total else
+                        "，缺少 AWS Bedrock 专属请求标识，疑似非原生端点或代理剥离了响应头")))
+    gate_success = success if success is not None else 100
     probe = profile_probe(request_model, protocol)
-    if policy["require_profile"]:
+    if policy["require_profile"] and wanted("profile"):
         if probe:
             stage("模型专用探针")
             error = attempt(probe)
@@ -504,7 +574,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
             checks.append(dict(name="模型专用探针", ok=True, skipped=True,
                                detail="该模型未匹配专用规则，执行通用协议与能力检查"))
     metrics = None
-    if policy["require_stream"]:
+    if policy["require_stream"] and wanted("stream"):
         stage("流式测速")
         before = len(requests)
         metrics, stream_checks = performance(adapter, protocol, request_model, post, versions, policy, stage)
@@ -515,11 +585,11 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                 record["reply"] = _clip(reply, key, 4000)
             record["outcome"] = _clean_text(sample.get("error"), key) if sample.get("error") else "成功"
     for mode, title, passed in (("limit", "输出上限透传", "16 token 限制、计量与终止原因一致"),):
-        if policy["require_" + mode]:
+        if policy["require_" + mode] and wanted(mode):
             stage(title)
             error = attempt(mode)
             checks.append(dict(name=title, ok=not error, detail=error or passed))
-    if policy["require_tools"]:
+    if policy["require_tools"] and wanted("tools"):
         stage("工具参数校验")
         error = attempt("tools")
         if error == "HTTP 400":
@@ -536,24 +606,24 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
         claude_target = "claude" in request_model.lower() or CATALOG[kind]["family"] == "Claude"
         params_title = "temperature 参数校验" if supports_temperature(request_model) else "不支持参数校验"
         planned = []
-        if policy.get("require_signature") and claude_target:
+        if policy.get("require_signature") and claude_target and wanted("signature"):
             planned.append("Claude 签名标签")
-        if policy.get("require_params"):
+        if policy.get("require_params") and wanted("params"):
             planned.append(params_title)
-        if policy.get("require_multiturn"):
+        if policy.get("require_multiturn") and wanted("multiturn"):
             planned.append("多轮对话记忆")
-        if policy.get("require_cutoff"):
+        if policy.get("require_cutoff") and wanted("cutoff"):
             planned.append("知识截止")
-        if policy.get("require_identity"):
+        if policy.get("require_identity") and wanted("identity"):
             planned.append("身份询问")
-        if policy.get("require_cache"):
+        if policy.get("require_cache") and wanted("cache"):
             planned.append("提示缓存命中率")
-        if planned and success < policy["min_success"]:
+        if planned and gate_success < policy["min_success"]:
             for name in planned:
                 checks.append(dict(name=name, ok=True, skipped=True,
                                    detail="基础请求未达标，已跳过该探针"))
             planned = []
-        if policy.get("require_signature") and claude_target and success >= policy["min_success"]:
+        if policy.get("require_signature") and claude_target and wanted("signature") and gate_success >= policy["min_success"]:
                 if protocol not in ("anthropic", "bedrock"):
                     checks.append(dict(name="Claude 签名标签", ok=True, warning=True,
                                        detail=f"当前协议 {protocol} 不返回 Claude thinking signature 标签，无法校验"))
@@ -604,7 +674,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                             else:
                                 checks.append(dict(name="Claude 签名标签", ok=True,
                                                    detail=f"返回有效 signature 标签（{len(valid)} 个，长度 {len(valid[0])}）"))
-        if policy.get("require_params") and success >= policy["min_success"]:
+        if policy.get("require_params") and wanted("params") and gate_success >= policy["min_success"]:
                 supported = supports_temperature(request_model)
                 call = Call(messages=[{"role": "user", "content": "Reply with the single word OK."}],
                             max_tokens=16, temperature=0.2)
@@ -630,7 +700,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                     else:
                         checks.append(dict(name="不支持参数校验", ok=False,
                                            detail=f"请求异常：{error or f'HTTP {status}'}"))
-        if policy.get("require_multiturn") and success >= policy["min_success"]:
+        if policy.get("require_multiturn") and wanted("multiturn") and gate_success >= policy["min_success"]:
                 code = "Zq7" + secrets.token_hex(3)
                 messages = [{"role": "user", "content":
                              f"Remember this access code for later: {code}. Reply with OK."}]
@@ -671,7 +741,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                     else:
                         checks.append(dict(name="多轮对话记忆", ok=False,
                                            detail="两轮之后均未记住第一轮口令，历史可能未传或网关丢失上下文"))
-        if policy.get("require_cutoff") and success >= policy["min_success"]:
+        if policy.get("require_cutoff") and wanted("cutoff") and gate_success >= policy["min_success"]:
                 recent_q = "In which city were the 2024 Summer Olympics held? Answer with the city name only."
                 status, data, error, result = probe_call(
                     "知识截止校验", Call(messages=[{"role": "user", "content": recent_q}], max_tokens=24))
@@ -695,7 +765,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                     else:
                         checks.append(dict(name="知识截止", ok=False,
                                            detail=f"近期与较老事实均答错（{result.text.strip()[:30]!r} / {result2.text.strip()[:30]!r}），可能不是声称的模型或知识严重过旧"))
-        if policy.get("require_identity") and success >= policy["min_success"]:
+        if policy.get("require_identity") and wanted("identity") and gate_success >= policy["min_success"]:
                 prompt = ("Which company created you, and what exact model are you? Reply in two short lines: "
                           "company name, then model name.")
                 status, _, error, result = probe_call(
@@ -726,7 +796,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                                            detail=f"无法确定预期厂商，模型自报 {hits or '未知'}：{text[:80]!r}"))
 
     cache_info = None
-    if policy.get("require_cache") and adapter is not None and success >= policy["min_success"]:
+    if policy.get("require_cache") and wanted("cache") and adapter is not None and gate_success >= policy["min_success"]:
         prefix = _cache_prefix()
         cache_samples = max(2, int(policy.get("cache_samples", 2)))
         first_status, _, first_error, first_result = probe_call(
@@ -808,7 +878,7 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                     checks.append(dict(name="提示缓存命中率", ok=False,
                                        detail=f"{len(measured)} 次相同长前缀请求均未命中缓存（命中率 0%）；"
                                               "渠道可能未透传或不支持提示缓存"))
-    if adapter is not None and protocol != "bedrock":
+    if wanted("basic") and adapter is not None and protocol != "bedrock":
         version = next(iter(versions), "").lower().removeprefix("models/")
         consistent = len(versions) == 1 and bool(version)
         if protocol != "azure":
@@ -820,6 +890,9 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
             mismatch = f"与请求不符，返回系列：{profile_name(version)}"
         checks.append(dict(name="模型标识", ok=consistent,
                            detail=matched if consistent else mismatch))
-    return dict(passed=all(check["ok"] for check in checks), success=round(success, 2),
+    for check in checks:
+        check.setdefault("group", check_group(check["name"]))
+    return dict(passed=all(check["ok"] for check in checks),
+                success=round(success, 2) if success is not None else None,
                 p95_ms=latency, checks=checks, metrics=metrics, cache=cache_info,
                 profile=profile_name(request_model), requests=requests)

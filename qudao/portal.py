@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .catalog import (CATALOG, NON_CHAT, OFFICIAL, PERFORMANCE, PROTOCOLS, effective_policy,
                       endpoint_base, is_official_url, validate_endpoint, validate_model)
-from .inspection import inspect_resource
+from .inspection import (PROBE_GROUPS, PROBE_LABELS, check_group, inspect_resource, merge_result)
 from .transport import get, post
 from .workbench import Channel, Workbench, summarize
 
@@ -329,12 +330,15 @@ def create_app(directory="/var/lib/qudao-portal"):
                        protocols=PROTOCOLS, non_chat=sorted(NON_CHAT),
                        runs=[present(row) for row in rows])
 
-    def execute(run_id, channel, snapshot):
+    def execute(run_id, channel, snapshot, probes=None, base=None):
         with closing(connect()) as connection:
             connection.execute("UPDATE runs SET status='running' WHERE id=?", (run_id,))
             try:
                 results = []
-                transcripts = []
+                base_models = {item["model"]: item for item in
+                               ((base or {}).get("result") or {}).get("models", [])}
+                transcripts = {item["model"]: item.get("requests", [])
+                               for item in (base or {}).get("details", [])}
                 for position, model in enumerate(channel.models, 1):
                     if not connection.execute("SELECT active FROM users WHERE id=?",
                                               (channel.owner,)).fetchone()[0]:
@@ -346,27 +350,46 @@ def create_app(directory="/var/lib/qudao-portal"):
 
                     def report(stage, model=model, position=position, upstream=upstream):
                         label = f"{model} → {upstream}" if upstream else model
+                        prefix = "局部重测 · " if probes else ""
                         connection.execute("UPDATE runs SET progress=? WHERE id=? AND status='running'",
-                                           (f"模型 {position}/{len(channel.models)} · {label} · {stage}",
+                                           (f"{prefix}模型 {position}/{len(channel.models)} · {label} · {stage}",
                                             run_id))
 
+                    failed = False
+                    options = {"upstream": upstream}
+                    if probes is not None:
+                        options["probes"] = probes
                     try:
                         result = dict(inspect_resource(channel.kind, channel.protocol, channel.url, model,
-                                                       channel.key, snapshot, post, report, upstream=upstream))
+                                                       channel.key, snapshot, post, report, **options))
                     except Exception:
-                        result = dict(passed=False, success=0, p95_ms=0, checks=[
-                            dict(name="执行异常", ok=False, detail="请核对配置后重试")])
-                    transcripts.append({"model": model, "requests": result.pop("requests", [])})
+                        failed = True
+                        if base and model in base_models:
+                            previous = base_models[model]
+                            checks = [check for check in previous.get("checks", [])
+                                      if check.get("name") != "局部重测执行异常"]
+                            checks.append(dict(name="局部重测执行异常", ok=False,
+                                               detail="请核对配置后重试", group="rerun"))
+                            result = dict(previous, passed=False, checks=checks)
+                        else:
+                            result = dict(passed=False, success=0, p95_ms=0, checks=[
+                                dict(name="执行异常", ok=False, detail="请核对配置后重试")])
+                    requests = result.pop("requests", [])
+                    if base and model in base_models and not failed:
+                        result = merge_result(base_models[model], result, probes)
+                    transcripts[model] = requests
                     results.append(dict(result, model=model))
                     summary = summarize(results, len(channel.models))
                     status = "running"
                     if len(results) == len(channel.models):
                         status = "pending" if summary["passed"] else "failed"
+                    details = [{"model": name, "requests": transcripts.get(name, [])}
+                               for name in channel.models]
                     connection.execute("UPDATE runs SET status=?,result=?,progress=?,details=? WHERE id=?",
                                        (status, json.dumps(summary),
                                         None if status != "running" else
                                         f"已完成 {len(results)}/{len(channel.models)} 个模型",
-                                        json.dumps(transcripts, ensure_ascii=False), run_id))
+                                        json.dumps(details, ensure_ascii=False), run_id))
             except Exception:
                 connection.execute("UPDATE runs SET status='failed',note='检测异常，请检查接入配置后重试',"
                                    "progress=NULL WHERE id=?", (run_id,))
@@ -523,6 +546,57 @@ def create_app(directory="/var/lib/qudao-portal"):
                 bench.started(channel, run_id)
         return {"ok": True, "id": run_id}
 
+    @app.post("/api/rerun")
+    def rerun():
+        run_id = identifier()
+        row = g.db.execute("SELECT * FROM runs WHERE id=? AND owner=?",
+                           (run_id, g.user["id"])).fetchone()
+        require(row, "测试记录不存在", 404)
+        require(row["status"] not in ("queued", "running"), "正在检测，请等待完成后再重测", 409)
+        run = present(row)
+        require(run["result"] and run["result"].get("models"), "该记录尚无检测结果，无法局部重测", 409)
+        groups = g.data.get("groups")
+        require(isinstance(groups, list) and 0 < len(groups) <= len(PROBE_GROUPS) and
+                all(isinstance(group, str) for group in groups), "请至少勾选一个检测项")
+        require(len(set(groups)) == len(groups) and set(groups) <= set(PROBE_LABELS), "检测项不正确")
+        available = set()
+        for item in run["result"]["models"]:
+            for check in item.get("checks", []):
+                available.add(check.get("group") or check_group(check["name"]))
+        require(set(groups) <= available, "所选检测项不在该记录中")
+        kind, protocol, url = run["kind"], run["protocol"], run["url"]
+        entry = bench.find(g.user["id"], run_id=run_id)
+        if not entry:
+            entry = bench.find(g.user["id"], kind=kind, protocol=protocol, url=url)
+        if entry:
+            channel = replace(entry, name=run.get("channel_name") or entry.name,
+                              models=tuple(run["models"]), url=url,
+                              mapping=dict(run.get("mappings") or {}))
+        else:
+            supplied = g.data.get("key")
+            require(isinstance(supplied, str) and re.fullmatch(r"[!-~]+", supplied) and supplied not in url,
+                    "该渠道密钥已清除，请到「测试记录」点击重测并重新填写密钥", 409)
+            channel = Channel(g.user["id"], g.token, run.get("channel_name") or CATALOG[kind]["name"],
+                              kind, protocol, url, tuple(run["models"]), supplied,
+                              gateway=not is_official_url(kind, protocol, url),
+                              mapping=dict(run.get("mappings") or {}))
+        snapshot = effective_policy({**CATALOG[kind]["policy"], **run["policy"]}, protocol)
+        details = json.loads(row["details"]) if row["details"] else []
+        owner = g.user["id"]
+        g.db.execute("BEGIN IMMEDIATE")
+        current = g.db.execute("SELECT status FROM runs WHERE id=?", (run_id,)).fetchone()
+        require(current and current["status"] not in ("queued", "running"),
+                "正在检测，请等待完成后再重测", 409)
+        busy = g.db.execute("SELECT owner FROM runs WHERE status IN ('running','queued')").fetchall()
+        require(len(busy) < 16 and sum(item["owner"] == owner for item in busy) < 12,
+                "测试队列已满，请稍后再试", 429)
+        g.db.execute("UPDATE runs SET status='queued', progress=NULL, reviewed=NULL, note='' WHERE id=?",
+                     (run_id,))
+        g.db.commit()
+        workers.submit(execute, run_id, channel, snapshot, groups,
+                       {"result": run["result"], "details": details})
+        return {"ok": True, "id": run_id, "groups": groups}
+
     @app.post("/api/delete")
     def delete_run():
         run_id = identifier()
@@ -589,7 +663,7 @@ def create_app(directory="/var/lib/qudao-portal"):
         g.db.commit()
         return {"ok": True, "url": f"/s/{token}" if token else None}
 
-    def detail_context(row, admin=False, public=False):
+    def detail_context(row, admin=False, public=False, rerun_owner=False):
         run = present(row, raw=True)
         requests_by_model = {item["model"]: item.get("requests", [])
                              for item in run.pop("requests", [])}
@@ -631,8 +705,16 @@ def create_app(directory="/var/lib/qudao-portal"):
             run["username"] = ""
             run["note"] = ""
         protocol_name = PROTOCOLS.get(run["protocol"], run["protocol"]).split(" (")[0]
+        probe_groups = []
+        if not public and results:
+            seen = set()
+            for item in results:
+                for check in item.get("checks", []):
+                    seen.add(check.get("group") or check_group(check["name"]))
+            probe_groups = [(key, label) for key, label in PROBE_GROUPS if key in seen]
         return dict(run=run, channel=CATALOG[row["kind"]], models=models,
                     admin=admin and not public, public=public, protocol_name=protocol_name,
+                    probe_groups=probe_groups, rerun_owner=rerun_owner and not public,
                     passed=sum(item["state"] == "passed" for item in models),
                     warnings=sum(item["warnings"] for item in models))
 
@@ -661,7 +743,8 @@ def create_app(directory="/var/lib/qudao-portal"):
                            (run_id, is_admin, user["id"])).fetchone()
         if not row:
             require(False, "测试记录不存在", 404)
-        return render_template("detail.html", **detail_context(row, admin=is_admin))
+        return render_template("detail.html", **detail_context(
+            row, admin=is_admin, rerun_owner=row["owner"] == user["id"]))
 
     @app.get("/s/<token>")
     def public(token):

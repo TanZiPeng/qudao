@@ -4,7 +4,7 @@ import unittest
 
 from qudao.catalog import CATALOG, NON_CHAT
 from qudao.core import Call
-from qudao.inspection import codec, inspect_resource
+from qudao.inspection import codec, inspect_resource, merge_result
 
 
 class InspectionTest(unittest.TestCase):
@@ -350,6 +350,51 @@ class InspectionTest(unittest.TestCase):
         self.assertTrue(all(check["ok"] for check in skipped))
         self.assertEqual(sum("已跳过" in check["detail"] for check in skipped), 5)
         self.assertEqual(len(calls), policy["samples"])
+
+    def test_merge_result_keeps_unselected_checks(self):
+        old = dict(passed=True, success=100, p95_ms=300,
+                   metrics={"stream_success": 100}, cache={"hit_ratio": 80.0},
+                   checks=[dict(name="随机回显", ok=True, detail="ok", group="basic"),
+                           dict(name="提示缓存命中率", ok=True, detail="ok", group="cache")])
+        new = dict(passed=False, success=None, p95_ms=None, metrics=None,
+                   cache={"hit_ratio": 0.0},
+                   checks=[dict(name="提示缓存命中率", ok=False, detail="0%", group="cache")])
+        merged = merge_result(old, new, ["cache"])
+        self.assertFalse(merged["passed"])
+        self.assertEqual(merged["success"], 100)
+        self.assertEqual(merged["p95_ms"], 300)
+        self.assertEqual(merged["metrics"], {"stream_success": 100})
+        self.assertEqual(merged["cache"], {"hit_ratio": 0.0})
+        self.assertEqual([c["name"] for c in merged["checks"]], ["随机回显", "提示缓存命中率"])
+        self.assertTrue(merged["checks"][0]["ok"])
+        self.assertFalse(merged["checks"][1]["ok"])
+        updated = merge_result(old, dict(passed=True, success=100, p95_ms=120, metrics=None,
+                                         checks=[dict(name="随机回显", ok=True, detail="ok", group="basic")]),
+                               ["basic"])
+        self.assertEqual(updated["p95_ms"], 120)
+        self.assertEqual(updated["metrics"], {"stream_success": 100})
+        self.assertEqual(len(updated["checks"]), 2)
+
+    def test_probe_selection_runs_only_selected_group(self):
+        policy = dict(CATALOG["openai"]["policy"], require_stream=False, require_tools=False,
+                      require_limit=False, require_profile=False, require_identity=True,
+                      require_cache=False)
+        calls = []
+
+        def reply(url, headers, payload):
+            calls.append(payload)
+            raw = json.dumps(payload, ensure_ascii=False)
+            text = "OpenAI"
+            return 200, {}, json.dumps({"model": "gpt-5.2",
+                                        "choices": [{"message": {"content": text},
+                                                     "finish_reason": "stop"}]}).encode()
+
+        result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-5.2",
+                                  "test-only", policy, reply, probes=["identity"])
+        names = [check["name"] for check in result["checks"]]
+        self.assertEqual(names, ["身份询问"])
+        self.assertEqual(result["success"], None)
+        self.assertEqual(len(calls), 1)
 
     def test_transcript_capture_and_redaction(self):
         def reply(url, headers, payload):

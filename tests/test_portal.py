@@ -377,6 +377,82 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.admin.get("/api/state").json["runs"], [])
         self.assertEqual(self.app.test_client().get(link).status_code, 404)
 
+    def save_channel(self, data=None):
+        payload = dict(kind="openai", url="https://api.openai.com/v1", model="gpt-4o",
+                       key="secret-ephemeral", protocol="chat", name="渠道A")
+        payload.update(data or {})
+        response = self.customer.post("/api/channel", json=payload)
+        self.assertEqual(response.status_code, 200, response.json)
+        return response.json["id"]
+
+    def wait_run(self, client=None, run_id=1):
+        client = client or self.customer
+        for _ in range(200):
+            row = next(item for item in client.get("/api/state").json["runs"] if item["id"] == run_id)
+            if row["status"] not in ("queued", "running"):
+                return row
+            time.sleep(0.01)
+        self.fail("worker did not finish")
+
+    def test_rerun_selected_groups_reuses_key_and_merges(self):
+        channel_id = self.save_channel()
+        old = dict(passed=True, success=100, p95_ms=300,
+                   checks=[dict(name="随机回显", ok=True, detail="ok", group="basic"),
+                           dict(name="提示缓存命中率", ok=True, detail="ok", group="cache")],
+                   requests=[dict(stage="基础请求 1/5", method="POST", url="https://api.openai.com/v1",
+                                  request_headers={}, request_body="{}", status=200,
+                                  response_headers={}, response_body="{}", outcome="成功")])
+        with patch("qudao.portal.inspect_resource", return_value=dict(old)):
+            response = self.customer.post("/api/run", json=dict(id=channel_id))
+            self.assertEqual(response.status_code, 200, response.json)
+            run_id = response.json["id"]
+            row = self.wait_run(run_id=run_id)
+        self.assertEqual(row["status"], "pending")
+        new = dict(passed=False, success=None, p95_ms=None,
+                   checks=[dict(name="提示缓存命中率", ok=False, detail="命中 0%", group="cache")],
+                   requests=[dict(stage="提示缓存命中校验", method="POST", url="https://api.openai.com/v1",
+                                  request_headers={}, request_body="{}", status=200,
+                                  response_headers={}, response_body="{}", outcome="成功")])
+        with patch("qudao.portal.inspect_resource", return_value=new) as inspect:
+            response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=["cache"]))
+            self.assertEqual(response.status_code, 200, response.json)
+            row = self.wait_run(run_id=run_id)
+            self.assertEqual(inspect.call_args.kwargs["probes"], ["cache"])
+            self.assertEqual(inspect.call_args.args[4], "secret-ephemeral")
+        self.assertEqual(row["status"], "failed")
+        model = row["result"]["models"][0]
+        self.assertEqual(model["success"], 100)
+        self.assertEqual(model["p95_ms"], 300)
+        checks = {check["name"]: check for check in model["checks"]}
+        self.assertIn("随机回显", checks)
+        self.assertTrue(checks["随机回显"]["ok"])
+        self.assertFalse(checks["提示缓存命中率"]["ok"])
+        self.assertEqual(checks["提示缓存命中率"]["detail"], "命中 0%")
+        api = self.customer.get(f"/api/run/{run_id}").json["run"]
+        stages = [req["stage"] for req in api["requests"][0]["requests"]]
+        self.assertEqual(stages, ["提示缓存命中校验"])
+        page = self.customer.get(f"/runs/{run_id}").get_data(as_text=True)
+        self.assertIn('id="rerun"', page)
+        self.assertIn('value="cache"', page)
+        self.assertNotIn("secret-ephemeral", page)
+
+    def test_rerun_validation(self):
+        channel_id = self.save_channel()
+        result = dict(passed=True, success=100, p95_ms=300,
+                      checks=[dict(name="随机回显", ok=True, detail="ok", group="basic")])
+        with patch("qudao.portal.inspect_resource", return_value=dict(result)):
+            run_id = self.customer.post("/api/run", json=dict(id=channel_id)).json["id"]
+            row = self.wait_run(run_id=run_id)
+        self.assertEqual(row["status"], "pending")
+        for groups in ([], ["unknown"], "basic", ["basic", "basic"]):
+            response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=groups))
+            self.assertEqual(response.status_code, 400, groups)
+        response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=["cache"]))
+        self.assertEqual(response.status_code, 400)
+        other = self.add_customer("乙方")
+        self.assertEqual(other.post("/api/rerun", json=dict(id=run_id, groups=["basic"])).status_code, 404)
+        self.assertEqual(other.post("/api/rerun", json=dict(id=9999, groups=["basic"])).status_code, 404)
+
     def test_unlimited_models_and_mapping(self):
         models = [f"model-{index}" for index in range(1, 32)] + ["alias-model"]
         data = dict(name="many", kind="gpt_sub", protocol="chat", url="https://example.org/v1",

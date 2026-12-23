@@ -191,6 +191,33 @@ if (page) {
       }
     })
 
+    const rerun = document.querySelector('#rerun')
+    if (rerun) {
+      const boxes = [...rerun.querySelectorAll('input[name="groups"]')]
+      const toggles = [
+        [rerun.querySelector('[data-rerun-all]'), true],
+        [rerun.querySelector('[data-rerun-none]'), false]
+      ]
+      toggles.forEach(([button, checked]) => {
+        if (!button) return
+        button.addEventListener('click', () => boxes.forEach(box => { box.checked = checked }))
+      })
+      rerun.addEventListener('submit', async event => {
+        event.preventDefault()
+        const groups = boxes.filter(box => box.checked).map(box => box.value)
+        if (!groups.length) { alert('请至少勾选一项检测指标'); return }
+        const buttons = rerun.querySelectorAll('button')
+        buttons.forEach(item => { item.disabled = true })
+        try {
+          await api('rerun', { id: runId, groups })
+          location.reload()
+        } catch (error) {
+          alert(error.message)
+          buttons.forEach(item => { item.disabled = false })
+        }
+      })
+    }
+
     const review = document.querySelector('#review')
     if (review) {
       review.addEventListener('submit', async event => {

@@ -196,3 +196,8 @@ pre .reply-mark{background:#facc15;color:#111827;border-radius:2px;padding:0 1px
   .check-row{grid-template-columns:10px minmax(0,1fr) auto}
   .check-detail{grid-column:2 / 4}
 }
+.rerun-card h3{margin:0;font-size:16px}
+.rerun-options{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:12px}
+.rerun-option{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border:1px solid #e5e7eb;border-radius:100px;background:#f9fafb;font-size:13px;cursor:pointer}
+.rerun-option:has(input:checked){border-color:#111827;background:#111827;color:#fff}
+.rerun-option input{accent-color:#fff;margin:0}

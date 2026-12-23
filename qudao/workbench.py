@@ -66,6 +66,18 @@ class Workbench:
             if self.store:
                 self.store.put(entry)
 
+    def find(self, owner, *, run_id=None, kind=None, protocol=None, url=None):
+        with self.lock:
+            entries = [entry for entry in self.channels.values() if entry.owner == owner]
+            if run_id is not None:
+                for entry in entries:
+                    if entry.run_id == run_id:
+                        return entry
+            if kind is not None:
+                for entry in reversed(entries):
+                    if (entry.kind == kind and entry.protocol == protocol and entry.url == url):
+                        return entry
+
     def remove(self, identity):
         with self.lock:
             entry = self.channels.pop(identity, None)
