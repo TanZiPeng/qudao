@@ -97,9 +97,11 @@ def require(condition, message="请求参数不正确", status=400):
 def check_policy(policy):
     limits = {"samples": (3, 10), "min_success": (50, 100), "max_p95_ms": (500, 60000),
               "stream_samples": (3, 20), "max_ttft_p10_ms": (0, 60000),
-              "max_ttft_avg_ms": (0, 60000), "max_ttft_p95_ms": (0, 60000), "min_tps": (0, 10000)}
+              "max_ttft_avg_ms": (0, 60000), "max_ttft_p95_ms": (0, 60000), "min_tps": (0, 10000),
+              "min_cache_hit": (0, 100)}
     flags = {"require_stream", "require_tools", "require_incremental", "require_limit", "require_profile",
-             "require_multiturn", "require_signature", "require_params", "require_cutoff", "require_identity"}
+             "require_multiturn", "require_signature", "require_params", "require_cutoff", "require_identity",
+             "require_cache"}
     require(isinstance(policy, dict) and set(policy) == set(limits) | flags)
     for field, (low, high) in limits.items():
         require(type(policy[field]) is int and low <= policy[field] <= high)

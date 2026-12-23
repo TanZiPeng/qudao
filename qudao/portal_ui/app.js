@@ -5,7 +5,8 @@ const labels = {queued:'排队中',running:'检测中',failed:'未达标',pendin
 const protocolName = protocol=>state.protocols[protocol].split(' (')[0]
 const policyFor = (item,protocol)=>state.non_chat.includes(protocol)?
   {...item.policy,require_stream:false,require_tools:false,require_limit:false,require_profile:false,
-   require_multiturn:false,require_signature:false,require_params:false,require_cutoff:false,require_identity:false}:item.policy
+   require_multiturn:false,require_signature:false,require_params:false,require_cutoff:false,require_identity:false,
+   require_cache:false}:item.policy
 const paths = {
   overview:'M3 5h18v5H3zM3 14h18v5H3zM6 7.5h1m-1 9h1',
   history:'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2',
@@ -28,13 +29,14 @@ const policyFields=[
   ['samples','基础采样次数',3,10],['min_success','最低成功率 (%)',50,100],
   ['max_p95_ms','基础耗时 P95 上限 (秒)',.5,60],['stream_samples','流式采样次数',3,20],
   ['max_ttft_p10_ms','TTFT P10 上限 (秒)',0,60],['max_ttft_avg_ms','平均首 token 上限 (秒)',0,60],
-  ['max_ttft_p95_ms','TTFT P95 上限 (秒)',0,60],['min_tps','输出速度 P10 下限 (tok/s)',0,10000]
+  ['max_ttft_p95_ms','TTFT P95 上限 (秒)',0,60],['min_tps','输出速度 P10 下限 (tok/s)',0,10000],
+  ['min_cache_hit','缓存命中率下限 (%)',0,100]
 ]
-const flags={require_stream:'流式测速',require_incremental:'真假流式（持续增量）',require_multiturn:'多轮对话',require_tools:'工具参数',require_limit:'输出上限透传',require_profile:'模型专用探针',require_signature:'Claude 签名标签',require_params:'参数透传 / 不支持参数',require_cutoff:'知识截止',require_identity:'身份询问'}
+const flags={require_stream:'流式测速',require_incremental:'真假流式（持续增量）',require_multiturn:'多轮对话',require_tools:'工具参数',require_limit:'输出上限透传',require_profile:'模型专用探针',require_signature:'Claude 签名标签',require_params:'参数透传 / 不支持参数',require_cutoff:'知识截止',require_identity:'身份询问',require_cache:'提示缓存命中率'}
 const scale=key=>key.endsWith('_ms')?1000:1
 const duration=value=>value==null?'—':`${(value/1000).toFixed(3)} s`
 const rate=value=>value==null?'—':`${value} tok/s`
-const requestCount=policy=>policy.samples+(policy.require_stream?policy.stream_samples:0)+Number(policy.require_tools)+Number(!!policy.require_limit)+Number(!!policy.require_profile)+Number(!!policy.require_multiturn)*3+Number(!!policy.require_signature)+Number(!!policy.require_params)+Number(!!policy.require_cutoff)*2+Number(!!policy.require_identity)
+const requestCount=policy=>policy.samples+(policy.require_stream?policy.stream_samples:0)+Number(policy.require_tools)+Number(!!policy.require_limit)+Number(!!policy.require_profile)+Number(!!policy.require_multiturn)*3+Number(!!policy.require_signature)+Number(!!policy.require_params)+Number(!!policy.require_cutoff)*2+Number(!!policy.require_identity)+Number(!!policy.require_cache)*2
 function policyText(policy) {
   const parts=[`基础 ${policy.samples} 次`,`成功率 ≥ ${policy.min_success}%`,`全程 P95 ≤ ${policy.max_p95_ms/1000}s`]
   if (policy.require_stream) {
@@ -53,6 +55,7 @@ function policyText(policy) {
   if (policy.require_params) parts.push('参数校验')
   if (policy.require_cutoff) parts.push('知识截止')
   if (policy.require_identity) parts.push('身份询问')
+  if (policy.require_cache) parts.push(`提示缓存 ≥ ${policy.min_cache_hit}%`)
   return parts.join(' · ')
 }
 let state, admin, page='overview', filter='', timer, epoch=0, search='', family=''

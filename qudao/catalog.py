@@ -30,16 +30,18 @@ PROTOCOLS = {
 }
 NON_CHAT = {"embeddings", "images", "rerank"}
 PERFORMANCE = dict(stream_samples=5, max_ttft_p10_ms=2000, max_ttft_avg_ms=4000,
-                   max_ttft_p95_ms=8000, min_tps=8, require_limit=True, require_incremental=True,
-                   require_profile=True, require_multiturn=True, require_signature=True,
-                   require_params=True, require_cutoff=True, require_identity=True)
+                   max_ttft_p95_ms=8000, min_tps=8, min_cache_hit=50, require_limit=True,
+                   require_incremental=True, require_profile=True, require_multiturn=True,
+                   require_signature=True, require_params=True, require_cutoff=True,
+                   require_identity=True, require_cache=True)
 
 
 def effective_policy(policy, protocol):
     if protocol in NON_CHAT:
         return dict(policy, require_stream=False, require_tools=False, require_limit=False,
                     require_profile=False, require_multiturn=False, require_signature=False,
-                    require_params=False, require_cutoff=False, require_identity=False)
+                    require_params=False, require_cutoff=False, require_identity=False,
+                    require_cache=False)
     return policy
 
 
@@ -74,6 +76,7 @@ def profile(family, name, protocols, example, model, hint, features, probes, sam
     policy = dict(samples=samples, min_success=100, max_p95_ms=latency,
                   require_stream=True, require_tools=True, **PERFORMANCE)
     policy["require_signature"] = family == "Claude"
+    probes = [*probes, "提示缓存"] if "提示缓存" not in probes else list(probes)
     return dict(family=family, name=name, native=protocols.split(), protocols=list(PROTOCOLS), example=example,
                 model=model, hint=hint, features=features, probes=probes, policy=policy)
 

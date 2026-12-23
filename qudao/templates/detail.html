@@ -68,6 +68,7 @@
       {% if run.policy.require_params %} · 参数校验{% endif %}
       {% if run.policy.require_cutoff %} · 知识截止{% endif %}
       {% if run.policy.require_identity %} · 身份询问{% endif %}
+      {% if run.policy.get('require_cache') %} · 提示缓存 ≥ {{ run.policy.min_cache_hit }}%{% endif %}
     </div>
     {% if run.note and not public %}<div class="note"><b>备注：</b>{{ run.note }}</div>{% endif %}
     {% if busy %}
@@ -145,6 +146,11 @@
             <div><small>TTFT P10 / 均值 / P95</small><strong>{% if metrics.ttft_p10_ms is not none %}{{ '%.0f'|format(metrics.ttft_p10_ms) }}{% else %}—{% endif %} / {% if metrics.ttft_avg_ms is not none %}{{ '%.0f'|format(metrics.ttft_avg_ms) }}{% else %}—{% endif %} / {% if metrics.ttft_p95_ms is not none %}{{ '%.0f'|format(metrics.ttft_p95_ms) }}{% else %}—{% endif %} ms</strong></div>
             <div><small>输出速度 P10 / 平均</small><strong>{% if metrics.tps_p10 is not none %}{{ '%.1f'|format(metrics.tps_p10) }}{% else %}—{% endif %} / {% if metrics.tps_avg is not none %}{{ '%.1f'|format(metrics.tps_avg) }}{% else %}—{% endif %} tok/s</strong></div>
             <div><small>可计量样本</small><strong>{{ metrics.measured }} / {{ metrics.requested }}</strong></div>
+            {% endif %}
+            {% if item.result.cache %}
+            {% set cache = item.result.cache %}
+            {% set cache_limit = run.policy.get('min_cache_hit', 50) %}
+            <div><small>提示缓存命中率</small><strong class="{{ 'green' if cache.hit_ratio is not none and cache.hit_ratio >= cache_limit else 'red' if cache.hit_ratio is not none else '' }}">{% if cache.hit_ratio is not none %}{{ '%.1f'|format(cache.hit_ratio) }}%{% else %}—{% endif %}</strong></div>
             {% endif %}
           </div>
           {% if item.result.metrics and item.result.metrics.samples %}

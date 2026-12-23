@@ -154,6 +154,16 @@ class _AzurePortalChat(OpenAIChat):
         return super().auth()
 
 
+def _cache_prefix(tokens=2500):
+    words = "red blue green amber violet silver fox otter heron lynx falcon panda Lisbon Kyoto Lima Oslo Cairo Quito".split()
+    lines = [f"[qudao cache session {secrets.token_hex(6)}]"]
+    for index in range(max(1, tokens // 14)):
+        lines.append(f"Fact {index}: the {secrets.choice(words)} {secrets.choice(words)} number {index} "
+                     f"lives in {secrets.choice(words)}.")
+    lines.append("Answer briefly.")
+    return "\n".join(lines)
+
+
 def codec(protocol, url, key):
     options = {"base_url": url, "api_key": key}
     host = urlsplit(url).hostname or ""
@@ -536,6 +546,8 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
             planned.append("知识截止")
         if policy.get("require_identity"):
             planned.append("身份询问")
+        if policy.get("require_cache"):
+            planned.append("提示缓存命中率")
         if planned and success < policy["min_success"]:
             for name in planned:
                 checks.append(dict(name=name, ok=True, skipped=True,
@@ -713,6 +725,61 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
                         checks.append(dict(name="身份询问", ok=True, warning=True,
                                            detail=f"无法确定预期厂商，模型自报 {hits or '未知'}：{text[:80]!r}"))
 
+    cache_info = None
+    if policy.get("require_cache") and adapter is not None and success >= policy["min_success"]:
+        prefix = _cache_prefix()
+        first_status, first_data, first_error, first_result = probe_call(
+            "提示缓存校验 1/2（写入）",
+            Call(messages=[{"role": "user", "content": "What does fact 3 say? Reply briefly."}],
+                 system=prefix, cache_system=True, max_tokens=128))
+        second_status = None
+        second_error = second_result = None
+        if not first_error:
+            second_status, _, second_error, second_result = probe_call(
+                "提示缓存校验 2/2（命中）",
+                Call(messages=[{"role": "user", "content": "What does fact 4 say? Reply briefly."}],
+                     system=prefix, cache_system=True, max_tokens=128))
+        if first_error or second_error:
+            status = first_status if first_error else second_status
+            error = first_error or second_error
+            if 400 <= (status or 0) < 500:
+                checks.append(dict(name="提示缓存命中率", ok=True, warning=True,
+                                   detail=f"渠道明确拒绝缓存校验请求（HTTP {status}）：{error}"))
+            else:
+                checks.append(dict(name="提示缓存命中率", ok=False,
+                                   detail=f"缓存校验请求失败：{error}"))
+        else:
+            incoming = second_result.input_tokens
+            cached = second_result.cached_tokens
+            written = second_result.cache_write_tokens
+            first_written = first_result.cache_write_tokens
+            if cached is None:
+                cache_info = dict(hit_ratio=None, cached_tokens=None, input_tokens=incoming,
+                                  cache_write_tokens=written, first_cache_write=first_written)
+                checks.append(dict(name="提示缓存命中率", ok=True, warning=True,
+                                   detail="响应未返回缓存用量字段（cached_tokens），无法判断缓存命中率；"
+                                          "部分模型或中转不暴露该字段"))
+            else:
+                if protocol in ("anthropic", "bedrock"):
+                    total = (incoming or 0) + (cached or 0) + (written or 0)
+                else:
+                    total = incoming or 0
+                ratio = round(cached * 100 / total, 1) if total else 0.0
+                threshold = policy.get("min_cache_hit", 0)
+                cache_info = dict(hit_ratio=ratio, cached_tokens=cached, input_tokens=total,
+                                  cache_write_tokens=written, first_cache_write=first_written)
+                if cached > 0 and ratio >= threshold:
+                    checks.append(dict(name="提示缓存命中率", ok=True,
+                                       detail=f"命中 {cached} / {total} tokens（命中率 {ratio:.1f}%），"
+                                              f"要求 ≥ {threshold}%；首次写入 {first_written or 0} tokens"))
+                elif cached > 0:
+                    checks.append(dict(name="提示缓存命中率", ok=False,
+                                       detail=f"命中 {cached} / {total} tokens（命中率 {ratio:.1f}%），"
+                                              f"低于要求 ≥ {threshold}%"))
+                else:
+                    checks.append(dict(name="提示缓存命中率", ok=False,
+                                       detail=f"第 2 次相同长前缀请求未命中缓存（0/{total} tokens，命中率 0%）；"
+                                              "渠道可能未透传或不支持提示缓存"))
     if adapter is not None and protocol != "bedrock":
         version = next(iter(versions), "").lower().removeprefix("models/")
         consistent = len(versions) == 1 and bool(version)
@@ -726,5 +793,5 @@ def inspect_resource(kind, protocol, url, model, key, policy, post, progress=Non
         checks.append(dict(name="模型标识", ok=consistent,
                            detail=matched if consistent else mismatch))
     return dict(passed=all(check["ok"] for check in checks), success=round(success, 2),
-                p95_ms=latency, checks=checks, metrics=metrics, profile=profile_name(request_model),
-                requests=requests)
+                p95_ms=latency, checks=checks, metrics=metrics, cache=cache_info,
+                profile=profile_name(request_model), requests=requests)

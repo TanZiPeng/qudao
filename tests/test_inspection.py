@@ -211,6 +211,69 @@ class InspectionTest(unittest.TestCase):
         _, headers, _ = codec("gemini", "https://generativelanguage.googleapis.com/v1beta", "k").build("gemini-x", call)
         self.assertEqual(headers, {"x-goog-api-key": "k"})
 
+    def test_cache_hit_rate_probe(self):
+        def openai_reply(url, headers, payload):
+            raw = json.dumps(payload, ensure_ascii=False)
+            if "What does fact 4 say" in raw:
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 3000, "completion_tokens": 5,
+                                  "prompt_tokens_details": {"cached_tokens": 2500}}}
+            elif "What does fact 3 say" in raw:
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 3000, "completion_tokens": 5,
+                                  "prompt_tokens_details": {"cached_tokens": 0}}}
+            else:
+                nonce = re.search(r"\b[a-f0-9]{12}\b", raw)[0]
+                data = {"model": "gpt-4.1", "choices": [{"message": {"content": nonce}, "finish_reason": "stop"}]}
+            return 200, {}, json.dumps(data).encode()
+
+        policy = dict(CATALOG["openai"]["policy"], require_stream=False, require_tools=False,
+                      require_limit=False, require_profile=False, require_multiturn=False,
+                      require_signature=False, require_params=False, require_cutoff=False,
+                      require_identity=False, require_cache=True, min_cache_hit=50)
+        result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4.1",
+                                  "test-only", policy, openai_reply)
+        check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
+        self.assertTrue(check["ok"], check)
+        self.assertIn("83.3%", check["detail"])
+        self.assertEqual(result["cache"]["hit_ratio"], 83.3)
+
+        policy["min_cache_hit"] = 90
+        result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4.1",
+                                  "test-only", policy, openai_reply)
+        check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
+        self.assertFalse(check["ok"])
+        self.assertIn("低于要求", check["detail"])
+
+        def anthropic_reply(url, headers, payload):
+            raw = json.dumps(payload, ensure_ascii=False)
+            if "What does fact 4 say" in raw:
+                usage = {"input_tokens": 50, "output_tokens": 10,
+                         "cache_read_input_tokens": 2500, "cache_creation_input_tokens": 0}
+            elif "What does fact 3 say" in raw:
+                usage = {"input_tokens": 50, "output_tokens": 10,
+                         "cache_read_input_tokens": 0, "cache_creation_input_tokens": 2500}
+            else:
+                nonce = re.search(r"\b[a-f0-9]{12}\b", raw)[0]
+                usage = {"input_tokens": 20, "output_tokens": 5}
+                data = {"model": "claude-sonnet-4-20250514", "stop_reason": "end_turn",
+                        "content": [{"type": "text", "text": nonce}], "usage": usage}
+                return 200, {}, json.dumps(data).encode()
+            data = {"model": "claude-sonnet-4-20250514", "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "ok"}], "usage": usage}
+            return 200, {}, json.dumps(data).encode()
+
+        policy = dict(CATALOG["ccmax"]["policy"], require_stream=False, require_tools=False,
+                      require_limit=False, require_profile=False, require_multiturn=False,
+                      require_signature=False, require_params=False, require_cutoff=False,
+                      require_identity=False, require_cache=True, min_cache_hit=50)
+        result = inspect_resource("ccmax", "anthropic", "https://gateway.example.org",
+                                  "claude-sonnet-4-20250514", "test-only", policy, anthropic_reply)
+        check = next(item for item in result["checks"] if item["name"] == "提示缓存命中率")
+        self.assertTrue(check["ok"], check)
+        self.assertIn("98.0%", check["detail"])
+        self.assertEqual(result["cache"]["first_cache_write"], 2500)
+
     def test_bedrock_request_id_header(self):
         def reply(url, headers, payload, response_headers):
             nonce = re.search(r"\b[a-f0-9]{12}\b", json.dumps(payload))[0]
@@ -248,12 +311,13 @@ class InspectionTest(unittest.TestCase):
                                   "test-only", policy, fail)
         self.assertFalse(result["passed"])
         names = [check["name"] for check in result["checks"]]
-        for name in ("模型专用探针", "temperature 参数校验", "多轮对话记忆", "知识截止", "身份询问"):
+        for name in ("模型专用探针", "temperature 参数校验", "多轮对话记忆", "知识截止", "身份询问",
+                     "提示缓存命中率"):
             self.assertIn(name, names)
         skipped = [check for check in result["checks"] if check.get("skipped")]
-        self.assertEqual(len(skipped), 5)
+        self.assertEqual(len(skipped), 6)
         self.assertTrue(all(check["ok"] for check in skipped))
-        self.assertEqual(sum("已跳过" in check["detail"] for check in skipped), 4)
+        self.assertEqual(sum("已跳过" in check["detail"] for check in skipped), 5)
         self.assertEqual(len(calls), policy["samples"])
 
     def test_transcript_capture_and_redaction(self):
@@ -269,7 +333,8 @@ class InspectionTest(unittest.TestCase):
         result = inspect_resource("openai", "chat", CATALOG["openai"]["example"], "gpt-4o",
                                   "top-secret-key", policy, reply)
         self.assertTrue(result["passed"], result)
-        self.assertEqual(len(result["requests"]), policy["samples"])
+        self.assertEqual(len(result["requests"]), policy["samples"] + 2)
+        self.assertTrue(any("提示缓存校验" in request["stage"] for request in result["requests"]))
         record = result["requests"][0]
         self.assertEqual(record["stage"], "基础请求 1/5")
         self.assertEqual(record["status"], 200)
