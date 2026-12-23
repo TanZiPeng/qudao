@@ -490,6 +490,27 @@ class PortalTest(unittest.TestCase):
         self.assertIn("→ 上游模型 gpt-4o", self.customer.get(f"/runs/{run_id}").get_data(as_text=True))
         self.assertEqual(row["status"], "pending")
 
+    def test_models_within_channel_run_concurrently(self):
+        models = ["gpt-4o", "gpt-4.1"]
+        channel_id = self.save_channel(dict(models=models))
+        barrier = threading.Barrier(2, timeout=3)
+
+        def inspect(kind, protocol, url, model, key, policy, post, progress=None, upstream=None):
+            if progress:
+                progress("基础请求 1/5")
+            barrier.wait()
+            return dict(passed=model == "gpt-4o", success=100, p95_ms=100,
+                        checks=[dict(name="基础", ok=model == "gpt-4o", detail=model)])
+
+        with patch("qudao.portal.inspect_resource", side_effect=inspect):
+            response = self.customer.post("/api/run", json=dict(id=channel_id))
+            self.assertEqual(response.status_code, 200, response.json)
+            row = self.wait_run(run_id=response.json["id"])
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual([item["model"] for item in row["result"]["models"]], models)
+        self.assertEqual(row["result"]["models"][0]["checks"][0]["ok"], True)
+        self.assertEqual(row["result"]["models"][1]["checks"][0]["ok"], False)
+
     def test_parallel_batches(self):
         first = self.channel("alpha", ["gpt-4o", "gpt-4.1"])
         second = self.channel("beta", ["gpt-4o"])

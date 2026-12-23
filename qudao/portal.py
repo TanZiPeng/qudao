@@ -3,12 +3,13 @@
 import hashlib
 import http.client
 import json
+import os
 import re
 import secrets
 import sqlite3
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -43,6 +44,8 @@ CREATE TABLE IF NOT EXISTS workbench(
  id TEXT PRIMARY KEY, owner INTEGER, token TEXT, expires REAL, payload TEXT);
 """
 COOKIE = "qd_session"
+MODEL_CONCURRENCY = max(1, int(os.environ.get("QUDAO_MODEL_CONCURRENCY", "3")))
+INSPECT_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("QUDAO_INSPECT_CONCURRENCY", "24"))))
 
 
 class BenchStore:
@@ -128,7 +131,7 @@ def create_app(directory="/var/lib/qudao-portal"):
     app.json.sort_keys = False
     app.config["MAX_CONTENT_LENGTH"] = 524288
     database = Path(directory) / "portal.db"
-    workers = ThreadPoolExecutor(max_workers=4)
+    workers = ThreadPoolExecutor(max_workers=max(1, int(os.environ.get("QUDAO_PORTAL_WORKERS", "8"))))
     discovery_slots = threading.BoundedSemaphore(3)
 
     def connect():
@@ -331,65 +334,83 @@ def create_app(directory="/var/lib/qudao-portal"):
                        runs=[present(row) for row in rows])
 
     def execute(run_id, channel, snapshot, probes=None, base=None):
+        def progress_write(text):
+            try:
+                with closing(connect()) as updater:
+                    updater.execute("UPDATE runs SET progress=? WHERE id=? AND status='running'",
+                                    (text, run_id))
+            except sqlite3.Error:
+                pass
+
         with closing(connect()) as connection:
             connection.execute("UPDATE runs SET status='running' WHERE id=?", (run_id,))
             try:
-                results = []
                 base_models = {item["model"]: item for item in
                                ((base or {}).get("result") or {}).get("models", [])}
                 transcripts = {item["model"]: item.get("requests", [])
                                for item in (base or {}).get("details", [])}
-                for position, model in enumerate(channel.models, 1):
-                    if not connection.execute("SELECT active FROM users WHERE id=?",
-                                              (channel.owner,)).fetchone()[0]:
-                        connection.execute("UPDATE runs SET status='failed',note='客户已停用',progress=NULL "
-                                           "WHERE id=?", (run_id,))
-                        return
+                if not connection.execute("SELECT active FROM users WHERE id=?",
+                                          (channel.owner,)).fetchone()[0]:
+                    connection.execute("UPDATE runs SET status='failed',note='客户已停用',progress=NULL "
+                                       "WHERE id=?", (run_id,))
+                    return
 
+                def inspect_model(position, model):
                     upstream = channel.mapping.get(model)
 
-                    def report(stage, model=model, position=position, upstream=upstream):
+                    def report(stage):
                         label = f"{model} → {upstream}" if upstream else model
                         prefix = "局部重测 · " if probes else ""
-                        connection.execute("UPDATE runs SET progress=? WHERE id=? AND status='running'",
-                                           (f"{prefix}模型 {position}/{len(channel.models)} · {label} · {stage}",
-                                            run_id))
+                        progress_write(f"{prefix}模型 {position}/{len(channel.models)} · {label} · {stage}")
 
                     failed = False
                     options = {"upstream": upstream}
                     if probes is not None:
                         options["probes"] = probes
-                    try:
-                        result = dict(inspect_resource(channel.kind, channel.protocol, channel.url, model,
-                                                       channel.key, snapshot, post, report, **options))
-                    except Exception:
-                        failed = True
-                        if base and model in base_models:
-                            previous = base_models[model]
-                            checks = [check for check in previous.get("checks", [])
-                                      if check.get("name") != "局部重测执行异常"]
-                            checks.append(dict(name="局部重测执行异常", ok=False,
-                                               detail="请核对配置后重试", group="rerun"))
-                            result = dict(previous, passed=False, checks=checks)
-                        else:
-                            result = dict(passed=False, success=0, p95_ms=0, checks=[
-                                dict(name="执行异常", ok=False, detail="请核对配置后重试")])
+                    with INSPECT_SLOTS:
+                        try:
+                            result = dict(inspect_resource(channel.kind, channel.protocol, channel.url, model,
+                                                           channel.key, snapshot, post, report, **options))
+                        except Exception:
+                            failed = True
+                            if base and model in base_models:
+                                previous = base_models[model]
+                                checks = [check for check in previous.get("checks", [])
+                                          if check.get("name") != "局部重测执行异常"]
+                                checks.append(dict(name="局部重测执行异常", ok=False,
+                                                   detail="请核对配置后重试", group="rerun"))
+                                result = dict(previous, passed=False, checks=checks)
+                            else:
+                                result = dict(passed=False, success=0, p95_ms=0, checks=[
+                                    dict(name="执行异常", ok=False, detail="请核对配置后重试")])
                     requests = result.pop("requests", [])
                     if base and model in base_models and not failed:
                         result = merge_result(base_models[model], result, probes)
-                    transcripts[model] = requests
-                    results.append(dict(result, model=model))
-                    summary = summarize(results, len(channel.models))
-                    status = "running"
-                    if len(results) == len(channel.models):
-                        status = "pending" if summary["passed"] else "failed"
-                    details = [{"model": name, "requests": transcripts.get(name, [])}
-                               for name in channel.models]
-                    connection.execute("UPDATE runs SET status=?,result=?,progress=?,details=? WHERE id=?",
-                                       (status, json.dumps(summary),
-                                        None if status != "running" else
-                                        f"已完成 {len(results)}/{len(channel.models)} 个模型",
-                                        json.dumps(details, ensure_ascii=False), run_id))
+                    return model, requests, result
+
+                results_by_model = {}
+                positions = {model: position for position, model in enumerate(channel.models, 1)}
+                with ThreadPoolExecutor(
+                        max_workers=max(1, min(MODEL_CONCURRENCY, len(channel.models)))) as pool:
+                    futures = [pool.submit(inspect_model, positions[model], model)
+                               for model in channel.models]
+                    for future in as_completed(futures):
+                        model, requests, result = future.result()
+                        transcripts[model] = requests
+                        results_by_model[model] = dict(result, model=model)
+                        results = [results_by_model[name] for name in channel.models
+                                   if name in results_by_model]
+                        summary = summarize(results, len(channel.models))
+                        status = "running"
+                        if len(results) == len(channel.models):
+                            status = "pending" if summary["passed"] else "failed"
+                        details = [{"model": name, "requests": transcripts.get(name, [])}
+                                   for name in channel.models]
+                        connection.execute("UPDATE runs SET status=?,result=?,progress=?,details=? WHERE id=?",
+                                           (status, json.dumps(summary),
+                                            None if status != "running" else
+                                            f"已完成 {len(results)}/{len(channel.models)} 个模型",
+                                            json.dumps(details, ensure_ascii=False), run_id))
             except Exception:
                 connection.execute("UPDATE runs SET status='failed',note='检测异常，请检查接入配置后重试',"
                                    "progress=NULL WHERE id=?", (run_id,))
