@@ -569,6 +569,31 @@ def create_app(directory="/var/lib/qudao-portal"):
             bench.save(entry)
         return {"ok": True, "id": entry.id}
 
+    @app.post("/api/channel/key")
+    def channel_key():
+        with bench.lock:
+            entry = bench.get(g.user["id"], text("id"))
+            require(entry, "渠道不存在或已过期，请重新添加", 404)
+            return {"ok": True, "key": entry.key}
+
+    @app.post("/api/channel/copy")
+    def copy_channel():
+        with bench.lock:
+            entry = bench.get(g.user["id"], text("id"))
+            require(entry, "渠道不存在或已过期，请重新添加", 404)
+            visible = bench.visible(g.user["id"])
+            require(len(visible) < 12, "本次登录最多配置 12 个渠道")
+            names = {item["name"] for item in visible}
+            base = entry.name[:48]
+            name = f"{base} 副本"
+            index = 2
+            while name in names:
+                name = f"{base} 副本 {index}"
+                index += 1
+            copy = replace(entry, id=secrets.token_hex(12), name=name, run_id=None)
+            bench.save(copy)
+        return {"ok": True, "id": copy.id, "name": name}
+
     @app.post("/api/remove")
     def remove_channel():
         with bench.lock:

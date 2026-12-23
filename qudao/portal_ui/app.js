@@ -152,7 +152,7 @@ function channelRows() {
       <td>${badge(running?'running':run?.status)}${run?`<div class="muted">${running?(run.progress||(starting.has(entry.id)?'提交中…':`已测 ${progress.length}/${entry.models.length}${current?` · 等待 ${current}`:''}`)):`达标 ${progress.filter(item=>item.passed).length}/${entry.models.length}`}</div>`:''}${!run&&starting.has(entry.id)?'<div class="progress"><i></i></div>':''}
       ${busy(run)?'<div class="progress"><i></i></div>':''}${run?.result?.warnings?`<small>需复核 ${run.result.warnings} 项</small>`:''}</td>
       <td class="ops">${run?button('detail',running?'进度':'结果',run.id,'link'):''}
-      ${running?'':button('start',run?'重测':'测试',entry.id,'link')+button('edit','编辑',entry.id,'link')+button('remove','移除',entry.id,'link danger')}</td></tr>`
+      ${running?'':button('start',run?'重测':'测试',entry.id,'link')+button('edit','编辑',entry.id,'link')+button('copy-channel','复制',entry.id,'link')+button('remove','移除',entry.id,'link danger')}</td></tr>`
   }).join('')
   return `<div class="scroll"><table><thead><tr><th>渠道账号</th><th>类型 / 协议</th><th>测试模型</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${!entries.length?empty(state.channels.length?'没有符合条件的渠道':(state.runs.length?'当前没有保存的渠道配置。历史记录可在「测试记录」查看，或点击记录中的「重测」重新输入密钥。':'请先添加渠道账号，可连续添加多个账号后分别测试。')):''}`
@@ -259,8 +259,13 @@ function channelForm(entry,kind,template=null) {
     <label>接入协议<select name="protocol">${Object.entries(state.protocols).map(([value,title])=>`<option value="${value}">${escapeHTML(title)}</option>`).join('')}</select></label>
     <div id="guidance" class="muted"></div>
     <label>接口地址<input type="url" name="url" required maxlength="1024"></label>
-    <label>API Key / 访问令牌<input name="key" type="password" autocomplete="new-password" ${entry?'':'required'}
-      placeholder="${entry?'留空沿用已保存的密钥':'仅限已授权接口，不要填写账号密码或 Cookie'}"></label>
+    <label>API Key / 访问令牌
+      <span class="key-row">
+        <input name="key" type="password" autocomplete="new-password" ${entry?'':'required'}
+          placeholder="${entry?'留空沿用已保存的密钥':'仅限已授权接口，不要填写账号密码或 Cookie'}">
+        ${entry?'<button type="button" id="toggle-key" class="mini-btn">查看密钥</button>':''}
+      </span>
+    </label>
     <div class="row model-head-row"><label for="model-entry">测试模型 / 部署名 <span class="required">*</span></label>
       <button type="button" id="load-models" title="按所选协议查询上游模型列表">获取模型</button></div>
     <div class="model-box" id="model-box">
@@ -488,6 +493,32 @@ function channelForm(entry,kind,template=null) {
     renderTags(); renderMapping()
     entryInput.focus()
   }
+  let keyVisible=false, storedKey=null
+  const toggleKey=form.querySelector('#toggle-key')
+  if (toggleKey) toggleKey.onclick=async()=>{
+    if (!keyVisible && storedKey===null) {
+      toggleKey.disabled=true
+      try {
+        const data=await api('channel/key',{id:entry.id})
+        storedKey=data.key
+      } catch(error) {
+        toast(error.message)
+        toggleKey.disabled=false
+        return
+      }
+      toggleKey.disabled=false
+    }
+    if (!keyVisible) {
+      keyVisible=true
+      if (!fields.key.value) fields.key.value=storedKey
+      fields.key.type='text'
+    } else {
+      keyVisible=false
+      if (fields.key.value===storedKey) fields.key.value=''
+      fields.key.type='password'
+    }
+    toggleKey.textContent=keyVisible?'隐藏密钥':'查看密钥'
+  }
   let manual=!!entry || !!template
   function configure(current) {
     resetPicker()
@@ -506,6 +537,11 @@ function channelForm(entry,kind,template=null) {
     fields.url.dataset.default=defaultDirect
     fields.url.dataset.mode=gateway?'gateway':'direct'
     fields.key.value=''
+    keyVisible=false
+    if (toggleKey) {
+      fields.key.type='password'
+      toggleKey.textContent='查看密钥'
+    }
     entryInput.placeholder={embeddings:'text-embedding-3-small',images:'gpt-image-1',rerank:'jina-reranker-v2-base-multilingual'}[protocol] || item.model
     const hint=(direct?'官方地址按直连，其他中转地址自动按兼容网关检测。'+
       (value==='openai'?'直连使用 OpenAI 项目 API Key。':item.hint):
@@ -584,6 +620,13 @@ async function action(name,id) {
         <label>API Key / 访问令牌<input name="key" type="password" required autocomplete="new-password" placeholder="仅限已授权接口，不要填写账号密码或 Cookie"></label>
         <div class="actions"><button class="primary">开始完整重测</button>${button('close','取消')}</div></form>`)
     }
+  }
+  if (name==='copy-channel') {
+    try {
+      const copied=await api('channel/copy',{id:entry.id})
+      toast(`已复制为「${copied.name}」`)
+      return refresh()
+    } catch(error) { return toast(error.message) }
   }
   if (name==='remove' && confirm(`移除「${entry.name}」的渠道配置？密钥将随即删除，历史测试记录仍会保留。`)) {
     await api('remove',{id})

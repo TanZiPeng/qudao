@@ -303,3 +303,8 @@ dialog.drawer{width:640px;margin:auto 14px auto auto;height:calc(100dvh - 28px);
 .probe-tags span{display:inline-flex;align-items:center;border:1px solid #e2e8f0;background:#f8fafc;color:#475569;border-radius:6px;padding:1px 7px;font-size:11.5px;line-height:1.7}
 .flag-list{gap:10px 16px}
 .flag-list label{display:inline-flex;align-items:center;gap:5px;margin:0;font-size:12.5px;font-weight:500}
+
+.key-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.key-row input{flex:1;margin-top:0}
+.key-row .mini-btn{flex:none;border:1px solid var(--line);background:#fff;border-radius:100px;padding:4px 12px;font:inherit;font-size:12px;color:#4b5563;cursor:pointer;min-height:34px;white-space:nowrap}
+.key-row .mini-btn:hover{background:var(--soft)}

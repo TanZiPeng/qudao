@@ -110,6 +110,44 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.customer.post("/api/remove", json=dict(id=entry["id"])).status_code, 200)
         self.assertEqual(self.customer.get("/api/state").json["channels"], [])
 
+    def test_channel_key_view_and_copy(self):
+        entry = self.channel("alpha", ["gpt-4o"], {"gpt-4o": "gpt-4o-mini"})
+        response = self.customer.post("/api/channel/key", json=dict(id=entry["id"]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["key"], entry["key"])
+        other = self.add_customer("乙方")
+        self.assertEqual(other.post("/api/channel/key", json=dict(id=entry["id"])).status_code, 404)
+        self.assertEqual(self.admin.post("/api/channel/key", json=dict(id=entry["id"])).status_code, 404)
+        self.assertEqual(self.customer.post("/api/channel/key", json=dict(id="missing")).status_code, 404)
+        copied = self.customer.post("/api/channel/copy", json=dict(id=entry["id"]))
+        self.assertEqual(copied.status_code, 200, copied.json)
+        self.assertNotEqual(copied.json["id"], entry["id"])
+        self.assertEqual(copied.json["name"], "alpha 副本")
+        channels = self.customer.get("/api/state").json["channels"]
+        self.assertEqual(len(channels), 2)
+        clone = next(item for item in channels if item["id"] == copied.json["id"])
+        self.assertEqual(clone["name"], "alpha 副本")
+        self.assertEqual(clone["models"], entry["models"])
+        self.assertEqual(clone["mapping"], {"gpt-4o": "gpt-4o-mini"})
+        self.assertEqual(clone["url"], entry["url"])
+        self.assertEqual(clone["protocol"], entry["protocol"])
+        self.assertEqual(clone["kind"], entry["kind"])
+        self.assertNotIn(entry["key"], self.customer.get("/api/state").text)
+        self.assertEqual(other.post("/api/channel/copy", json=dict(id=entry["id"])).status_code, 404)
+        clone_key = self.customer.post("/api/channel/key", json=dict(id=clone["id"]))
+        self.assertEqual(clone_key.json["key"], entry["key"])
+        again = self.customer.post("/api/channel/copy", json=dict(id=entry["id"]))
+        self.assertEqual(again.json["name"], "alpha 副本 2")
+        self.assertEqual(self.customer.post("/api/channel/copy", json=dict(id="missing")).status_code, 404)
+
+    def test_channel_copy_respects_limit(self):
+        ids = []
+        for index in range(12):
+            ids.append(self.channel(f"c{index}", ["gpt-4o"])["id"])
+        response = self.customer.post("/api/channel/copy", json=dict(id=ids[0]))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(self.customer.get("/api/state").json["channels"]), 12)
+
     def test_channel_protocol_matrix(self):
         state = self.customer.get("/api/state").json
         self.assertEqual(len(state["protocols"]), 10)
