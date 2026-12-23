@@ -112,6 +112,24 @@ def check_policy(policy):
     require(all(type(policy[field]) is bool for field in flags))
 
 
+def rerun_groups(kind, protocol, policy, result):
+    merged = effective_policy({**CATALOG[kind]["policy"], **policy}, protocol)
+    possible = {"basic"}
+    for flag, group in (("require_stream", "stream"), ("require_profile", "profile"),
+                        ("require_limit", "limit"), ("require_tools", "tools"),
+                        ("require_params", "params"), ("require_multiturn", "multiturn"),
+                        ("require_cutoff", "cutoff"), ("require_identity", "identity"),
+                        ("require_cache", "cache")):
+        if merged.get(flag):
+            possible.add(group)
+    if merged.get("require_signature") and CATALOG[kind]["family"] == "Claude":
+        possible.add("signature")
+    for item in (result or {}).get("models") or []:
+        for check in item.get("checks") or []:
+            possible.add(check.get("group") or check_group(check["name"]))
+    return [key for key, _ in PROBE_GROUPS if key in possible]
+
+
 def present(row, raw=False):
     record = dict(row)
     details = record.pop("details", None)
@@ -580,10 +598,7 @@ def create_app(directory="/var/lib/qudao-portal"):
         require(isinstance(groups, list) and 0 < len(groups) <= len(PROBE_GROUPS) and
                 all(isinstance(group, str) for group in groups), "请至少勾选一个检测项")
         require(len(set(groups)) == len(groups) and set(groups) <= set(PROBE_LABELS), "检测项不正确")
-        available = set()
-        for item in run["result"]["models"]:
-            for check in item.get("checks", []):
-                available.add(check.get("group") or check_group(check["name"]))
+        available = set(rerun_groups(run["kind"], run["protocol"], run["policy"], run["result"]))
         require(set(groups) <= available, "所选检测项不在该记录中")
         kind, protocol, url = run["kind"], run["protocol"], run["url"]
         entry = bench.find(g.user["id"], run_id=run_id)
@@ -728,11 +743,8 @@ def create_app(directory="/var/lib/qudao-portal"):
         protocol_name = PROTOCOLS.get(run["protocol"], run["protocol"]).split(" (")[0]
         probe_groups = []
         if not public and results:
-            seen = set()
-            for item in results:
-                for check in item.get("checks", []):
-                    seen.add(check.get("group") or check_group(check["name"]))
-            probe_groups = [(key, label) for key, label in PROBE_GROUPS if key in seen]
+            available = set(rerun_groups(run["kind"], run["protocol"], run["policy"], run["result"]))
+            probe_groups = [(key, label) for key, label in PROBE_GROUPS if key in available]
         return dict(run=run, channel=CATALOG[row["kind"]], models=models,
                     admin=admin and not public, public=public, protocol_name=protocol_name,
                     probe_groups=probe_groups, rerun_owner=rerun_owner and not public,

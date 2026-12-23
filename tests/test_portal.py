@@ -447,11 +447,42 @@ class PortalTest(unittest.TestCase):
         for groups in ([], ["unknown"], "basic", ["basic", "basic"]):
             response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=groups))
             self.assertEqual(response.status_code, 400, groups)
-        response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=["cache"]))
+        response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=["signature"]))
         self.assertEqual(response.status_code, 400)
         other = self.add_customer("乙方")
         self.assertEqual(other.post("/api/rerun", json=dict(id=run_id, groups=["basic"])).status_code, 404)
         self.assertEqual(other.post("/api/rerun", json=dict(id=9999, groups=["basic"])).status_code, 404)
+
+    def test_old_record_can_rerun_newly_added_cache_probe(self):
+        channel_id = self.save_channel()
+        legacy_policy = dict(samples=5, min_success=100, max_p95_ms=10000,
+                             require_stream=False, require_tools=False, require_limit=False,
+                             require_profile=False, require_multiturn=False, require_signature=False,
+                             require_params=False, require_cutoff=False, require_identity=False)
+        legacy = dict(passed=True, success=100, p95_ms=300,
+                      checks=[dict(name="随机回显", ok=True, detail="ok")])
+        with patch("qudao.portal.inspect_resource", return_value=dict(legacy)):
+            run_id = self.customer.post("/api/run", json=dict(id=channel_id)).json["id"]
+            row = self.wait_run(run_id=run_id)
+        self.assertEqual(row["status"], "pending")
+        page = self.customer.get(f"/runs/{run_id}").get_data(as_text=True)
+        self.assertIn('value="cache"', page)
+        self.assertIn("提示缓存命中率", page)
+        new = dict(passed=True, success=None, p95_ms=None,
+                   cache={"hit_ratio": 91.0, "samples": [], "sample_count": 2},
+                   checks=[dict(name="提示缓存命中率", ok=True, detail="命中 91%", group="cache")])
+        with patch("qudao.portal.inspect_resource", return_value=new) as inspect:
+            response = self.customer.post("/api/rerun", json=dict(id=run_id, groups=["cache"]))
+            self.assertEqual(response.status_code, 200, response.json)
+            row = self.wait_run(run_id=run_id)
+            self.assertEqual(inspect.call_args.kwargs["probes"], ["cache"])
+        self.assertEqual(row["status"], "pending")
+        model = row["result"]["models"][0]
+        checks = {check["name"]: check for check in model["checks"]}
+        self.assertIn("随机回显", checks)
+        self.assertTrue(checks["提示缓存命中率"]["ok"])
+        self.assertEqual(model["cache"]["hit_ratio"], 91.0)
+        self.assertEqual(model["success"], 100)
 
     def test_unlimited_models_and_mapping(self):
         models = [f"model-{index}" for index in range(1, 32)] + ["alias-model"]
